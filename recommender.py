@@ -19,11 +19,22 @@ def get_card_recommendations(raw_cards: list[dict], user_data: dict) -> list[dic
     """
     ranked_cards = []
 
+    raw_spending = user_data.get('spending_habits') or {}
+    spending_habits = {}
+    for k, v in raw_spending.items():
+        if v is None or isinstance(v, bool):
+            continue
+        try:
+            spending_habits[str(k).lower()] = float(v)
+        except (ValueError, TypeError):
+            continue
+    user_data = {**user_data, 'spending_habits': spending_habits}
+
     # Calculate total spending from all categorized habits
-    total_monthly_spending = sum(user_data['spending_habits'].values())
+    total_monthly_spending = sum(spending_habits.values())
 
     # Convert preferred_benefits to a set for faster lookup
-    user_preferred_benefits_set = set(user_data['preferred_benefits'])
+    user_preferred_benefits_set = {str(b).lower() for b in (user_data.get('preferred_benefits') or [])}
 
     for card in raw_cards:
         estimated_annual_rewards = 0
