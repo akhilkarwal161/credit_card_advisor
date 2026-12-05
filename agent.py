@@ -1,6 +1,7 @@
 # agent.py
 import os
 import json
+from contextvars import ContextVar
 from langchain_google_genai import ChatGoogleGenerativeAI  # type: ignore
 from dotenv import load_dotenv
 from langchain_core.tools import Tool
@@ -25,14 +26,35 @@ if not os.getenv("GOOGLE_API_KEY"):
 
 llm = ChatGoogleGenerativeAI(model="gemini-2.0-flash", temperature=0)
 
-# Global placeholder for user data - the agent will update this
-_temp_user_data_storage = {
-    'monthly_income': None,
-    'spending_habits': {},
-    'preferred_benefits': [],
-    'existing_cards': [],
-    'credit_score': None
-}
+def create_empty_user_data() -> Dict[str, Any]:
+    return {
+        'monthly_income': None,
+        'spending_habits': {},
+        'preferred_benefits': [],
+        'existing_cards': [],
+        'credit_score': None
+    }
+
+# Per-request/per-session context storage so concurrent sessions stay isolated
+_session_user_data_var: ContextVar[Optional[Dict[str, Any]]] = ContextVar(
+    '_session_user_data_var', default=None
+)
+_temp_user_data_storage = create_empty_user_data()
+
+
+def _get_active_user_data() -> Dict[str, Any]:
+    data = _session_user_data_var.get()
+    if data is None:
+        return _temp_user_data_storage
+    return data
+
+
+def set_session_user_data(data: Dict[str, Any]):
+    return _session_user_data_var.set(data)
+
+
+def reset_session_user_data(token) -> None:
+    _session_user_data_var.reset(token)
 
 # --- Pydantic Models for Internal Type Checking (not directly for tool input schema) ---
 class UserUpdateInput(BaseModel):
@@ -61,7 +83,7 @@ def get_credit_cards_tool(data_json_string: str) -> str:
     print(
         f"get_credit_cards_tool: Received raw string input: '{data_json_string}'")
 
-    global _temp_user_data_storage  # Access the global storage for full context
+    active_user_data = _get_active_user_data()
 
     try:
         # Aggressively strip any surrounding characters including markdown backticks and whitespace
@@ -103,7 +125,7 @@ def get_credit_cards_tool(data_json_string: str) -> str:
 
         # Use the recommender to get the final, ranked recommendations
         final_recommendations = get_card_recommendations(
-            raw_cards, _temp_user_data_storage)
+            raw_cards, active_user_data)
 
         # Return the recommendations as a JSON string
         return json.dumps(final_recommendations)
@@ -122,10 +144,10 @@ def get_credit_cards_tool(data_json_string: str) -> str:
 # Expects a single string argument
 def update_user_data_tool_func(data_json_string: str) -> str:
     """
-    Updates the global user data dictionary with provided information.
+    Updates the active session's user data dictionary with provided information.
     It expects a pure JSON string and updates the storage after parsing.
     """
-    global _temp_user_data_storage
+    active_user_data = _get_active_user_data()
 
     print(
         f"update_user_data_tool_func: Received raw string input: '{data_json_string}'")
@@ -141,53 +163,53 @@ def update_user_data_tool_func(data_json_string: str) -> str:
         print(
             f"update_user_data_tool_func: Parsed JSON string: {parsed_input_dict}")
 
-        # Manually update _temp_user_data_storage with type checking, no explicit conversions unless necessary
+        # Manually update active_user_data with type checking, no explicit conversions unless necessary
         if 'monthly_income' in parsed_input_dict and isinstance(parsed_input_dict['monthly_income'], (int, float)):
-            _temp_user_data_storage['monthly_income'] = parsed_input_dict['monthly_income']
+            active_user_data['monthly_income'] = parsed_input_dict['monthly_income']
         elif 'monthly_income' in parsed_input_dict and parsed_input_dict['monthly_income'] is not None:
             # If it's a string, try converting to float, otherwise warn
             try:
-                _temp_user_data_storage['monthly_income'] = float(
+                active_user_data['monthly_income'] = float(
                     parsed_input_dict['monthly_income'])
             except ValueError:
                 print(
                     f"Warning: Could not convert monthly_income to float: {parsed_input_dict['monthly_income']}")
                 # Reset or handle appropriately
-                _temp_user_data_storage['monthly_income'] = None
+                active_user_data['monthly_income'] = None
 
         if 'spending_habits' in parsed_input_dict and isinstance(parsed_input_dict['spending_habits'], dict):
-            _temp_user_data_storage['spending_habits'] = parsed_input_dict['spending_habits']
+            active_user_data['spending_habits'] = parsed_input_dict['spending_habits']
         elif 'spending_habits' in parsed_input_dict:
             print(
                 f"Warning: Invalid type for spending_habits: {parsed_input_dict['spending_habits']}")
 
         if 'preferred_benefits' in parsed_input_dict and isinstance(parsed_input_dict['preferred_benefits'], list):
-            _temp_user_data_storage['preferred_benefits'] = parsed_input_dict['preferred_benefits']
+            active_user_data['preferred_benefits'] = parsed_input_dict['preferred_benefits']
         elif 'preferred_benefits' in parsed_input_dict:
             print(
                 f"Warning: Invalid type for preferred_benefits: {parsed_input_dict['preferred_benefits']}")
 
         if 'existing_cards' in parsed_input_dict and isinstance(parsed_input_dict['existing_cards'], list):
-            _temp_user_data_storage['existing_cards'] = parsed_input_dict['existing_cards']
+            active_user_data['existing_cards'] = parsed_input_dict['existing_cards']
         elif 'existing_cards' in parsed_input_dict:
             print(
                 f"Warning: Invalid type for existing_cards: {parsed_input_dict['existing_cards']}")
 
         if 'credit_score' in parsed_input_dict and isinstance(parsed_input_dict['credit_score'], int):
-            _temp_user_data_storage['credit_score'] = parsed_input_dict['credit_score']
+            active_user_data['credit_score'] = parsed_input_dict['credit_score']
         elif 'credit_score' in parsed_input_dict and parsed_input_dict['credit_score'] is not None:
             # If it's a float, try converting to int, otherwise warn
             try:
-                _temp_user_data_storage['credit_score'] = int(
+                active_user_data['credit_score'] = int(
                     parsed_input_dict['credit_score'])
             except ValueError:
                 print(
                     f"Warning: Could not convert credit_score to int: {parsed_input_dict['credit_score']}")
                 # Reset or handle appropriately
-                _temp_user_data_storage['credit_score'] = None
+                active_user_data['credit_score'] = None
 
         print(
-            f"update_user_data_tool_func: Current _temp_user_data_storage after merge: {_temp_user_data_storage}")
+            f"update_user_data_tool_func: Current active_user_data after merge: {active_user_data}")
         return "User data updated successfully."
     except json.JSONDecodeError as e:
         print(f"update_user_data_tool_func: JSONDecodeError: {e}")
@@ -318,18 +340,17 @@ def get_agent_executor():
 
 
 def get_temp_user_data_storage():
-    """Returns the temporary user data storage dictionary."""
-    return _temp_user_data_storage
+    """Returns the active session's user data storage dictionary."""
+    return _get_active_user_data()
 
 
 def clear_temp_user_data_storage():
-    """Clears the temporary user data storage."""
+    """Clears the active session's user data storage."""
+    active = _session_user_data_var.get()
+    if active is not None:
+        active.clear()
+        active.update(create_empty_user_data())
+        return active
     global _temp_user_data_storage
-    _temp_user_data_storage = {
-        'monthly_income': None,
-        'spending_habits': {},
-        'preferred_benefits': [],
-        'existing_cards': [],
-        'credit_score': None
-    }
+    _temp_user_data_storage = create_empty_user_data()
     return _temp_user_data_storage
