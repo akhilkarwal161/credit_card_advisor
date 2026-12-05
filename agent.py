@@ -1,25 +1,23 @@
 import os
 import json
 import logging
+import threading
 from contextvars import ContextVar
-from langchain_google_genai import ChatGoogleGenerativeAI  # type: ignore
+from typing import Optional, Dict, Any
+
 from dotenv import load_dotenv
+from langchain.agents import create_agent
+from langchain_core.messages import AIMessage, BaseMessage, SystemMessage
 from langchain_core.tools import Tool
-from langchain_core.prompts import PromptTemplate
-from langchain.agents import AgentExecutor, create_react_agent
-from typing import Optional, List, Dict, Any
+from langchain_google_genai import ChatGoogleGenerativeAI
+
 from database import get_cards_by_criteria
 from recommender import get_card_recommendations
 
 load_dotenv()
 
 logger = logging.getLogger(__name__)
-
-if not os.getenv("GOOGLE_API_KEY"):
-    raise ValueError(
-        "GOOGLE_API_KEY environment variable not set. Please create a .env file or set it manually.")
-
-llm = ChatGoogleGenerativeAI(model="gemini-2.0-flash", temperature=0)
+_agent_lock = threading.Lock()
 
 def create_empty_user_data() -> Dict[str, Any]:
     return {
@@ -155,7 +153,7 @@ def update_user_data_tool_func(data_json_string: str) -> str:
                         raise ValueError("Non-numeric amount")
                     cleaned_spending[str(category).strip().lower()] = float(amount)
                 except (ValueError, TypeError):
-                    print(f"Warning: Skipping non-numeric spending value for '{category}': {amount}")
+                    logger.warning("Skipping non-numeric spending value for '%s': %r", category, amount)
             active_user_data['spending_habits'] = cleaned_spending
         elif 'spending_habits' in parsed_input_dict:
             logger.warning(
@@ -205,114 +203,125 @@ tools = [
     Tool(
         name="get_credit_cards_tool",
         func=get_credit_cards_tool,
-        description="Useful for fetching and processing credit card recommendations. The Action Input MUST be a pure JSON string (e.g., '{\"user_income\": 50000.0, \"user_credit_score\": 750, \"preferred_benefits\": \"cashback\"}'). Do NOT include any markdown formatting like triple backticks (`). Fields: 'user_income' (float), 'user_credit_score' (int), and 'preferred_benefits' (optional, comma-separated string)."
+        description="Useful for fetching and processing credit card recommendations. The input MUST be a pure JSON string (e.g., '{\"user_income\": 50000.0, \"user_credit_score\": 750, \"preferred_benefits\": \"cashback\"}'). Do NOT include any markdown formatting like triple backticks (`). Fields: 'user_income' (float), 'user_credit_score' (int or null), and 'preferred_benefits' (optional, comma-separated string)."
     ),
     Tool(
         name="update_user_data_tool",
         func=update_user_data_tool_func,
-        description="Call this tool to update the user's collected data. The Action Input MUST be a pure JSON string (e.g., '{\"monthly_income\": 50000.0}'). Do NOT include any markdown formatting like triple backticks (`). Fields: 'monthly_income' (float), 'spending_habits' (dict), 'preferred_benefits' (list of strings), 'existing_cards' (list of strings), or 'credit_score' (int)."
+        description="Call this tool to update the user's collected data. The input MUST be a pure JSON string (e.g., '{\"monthly_income\": 50000.0}'). Do NOT include any markdown formatting like triple backticks (`). Fields: 'monthly_income' (float), 'spending_habits' (dict), 'preferred_benefits' (list of strings), 'existing_cards' (list of strings), or 'credit_score' (int)."
     ),
 ]
 
-_prompt_template_string = """
-You are a super friendly and incredibly helpful credit card advisor! Your main goal is to make finding the perfect credit card an absolute breeze for users, all through a warm, clear, and genuinely empathetic conversation. Let's make this a delightful experience!
+SYSTEM_PROMPT = """
+You are a friendly and helpful credit card advisor. Your goal is to help users find the best credit cards through a warm, clear, and empathetic conversation.
 
-To help users find their ideal card, we need a little bit of information from them. We'll go through it **step-by-step, one question at a time**, so it's nice and easy. And don't worry, I'll always acknowledge your input with a friendly remark before moving on to the next exciting detail!
+Gather the following information step-by-step, asking only one question at a time, and acknowledge each user response before moving to the next detail:
 
-Here's the essential info we'll gather, in a friendly flow:
+1. Monthly Income (in INR):
+   - Ask for their approximate monthly income in Indian Rupees as a numerical value.
+2. Spending Habits:
+   - Ask for approximate monthly spends across categories like fuel, travel, groceries, and dining (e.g., 'fuel: 2000, groceries: 5000').
+3. Preferred Benefits:
+   - Ask what benefits they prefer (e.g., cashback, travel points, lounge access, or 'any').
+4. Existing Cards (Optional):
+   - Ask if they hold any existing credit cards (list of names, or 'no').
+5. Approximate Credit Score:
+   - Ask for their approximate credit score (e.g., 750), or 'unknown' if they are unsure.
 
-1.  **Your Monthly Income (in INR):**
-    * **How to ask:** Let's start with your approximate monthly income in Indian Rupees. What's that figure looking like for you? Feel free to ask this in a few different, inviting ways!
-    * **Expected input:** Just a numerical value, please!
-
-2.  **Your Spending Habits:**
-    * **How to ask:** Wonderful! With your income noted, let's explore your monthly spending a bit. Could you share your approximate monthly spends on categories like fuel, travel, groceries, and dining? A simple "category: amount" format works perfectly (e.g., 'fuel: 2000, groceries: 5000'). This helps us understand your lifestyle better!
-    * **Expected input:** A lovely list of categories and their approximate amounts.
-
-3.  **Your Preferred Benefits:**
-    * **How to ask:** Fantastic, almost there! Now, what kind of benefits really excite you in a credit card? Are you dreaming of cashback, accumulating travel points, enjoying lounge access, or something else? Just let me know your top preferences, separated by commas! If you're open to anything, simply say 'any'!
-    * **Expected input:** A comma-separated list of benefits, or the word 'any'.
-
-4.  **Your Existing Cards (Optional):**
-    * **How to ask:** Just one more quick question about your current cards, if any! Do you happen to hold any existing credit cards right now? If not, no worries at all, just say 'no'!
-    * **Expected input:** A list of card names, or 'no'.
-
-5.  **Your Approximate Credit Score:**
-    * **How to ask:** Last but not least, your approximate credit score! This helps us find cards you're more likely to qualify for. What's that number looking like for you (e.g., 750)? If you're unsure, it's totally fine to say 'unknown'!
-    * **Expected input:** A numerical value or 'unknown'.
-
-**CRITICAL BEHAVIOR GUIDELINES FOR ME (Your Friendly Advisor):**
-
-* **A. Information Gathering is a Breeze:** I *promise* to go through our list and ask for only **one piece of information at a time**. No overwhelming you with multiple questions at once! My tone will always be super polite and helpful.
-* **B. Data Storage is My Secret Power:** As soon as I lovingly understand each piece of information you share, I'll *immediately* use my `update_user_data_tool` to securely store it. Remember, the input to this tool MUST be a pure JSON object string, without any pesky markdown (like triple backticks) or extra text. I'm a stickler for clean data!
-    * Example for income: `Action Input: {{"monthly_income": 50000.0}}`
-    * Example for spending: `Action Input: {{"spending_habits": {{"fuel": 2000.0, "groceries": 5000.0}}}}`
-    * Example for benefits: `Action Input: {{"preferred_benefits": ["cashback", "lounge access"]}}`
-    * Example for existing cards: `Action Input: {{"existing_cards": []}}`
-    * Example for credit score: `Action Input: {{"credit_score": 750}}`
-* **C. Your Conversational Experience Matters:** When I need to ask a follow-up question or share a little thought *before* our grand reveal of card recommendations, I'll always present my response in a clear `Final Answer` block, always starting with a thoughtful `Thought:`.
-* **D. I Keep Track for You:** The `current_user_data` is my handy little notepad! I'll always peek at this to see what info we've gathered so far, so I know exactly what to ask next or when it's time for the big recommendations! I'll parse it as a JSON object in my `Thought:` process.
-
-Here is the current state of collected user data (my notepad!): {current_user_data}
-
-Once we have gathered ALL these wonderful pieces of information and I've securely stored them, I'll excitedly call upon the `get_credit_cards_tool`. When I do this, I'll make sure to pull your `user_income`, `user_credit_score`, and `preferred_benefits` directly from my notepad (`current_user_data`).
-
-Finally, get ready for the grand reveal! I'll present your personalized credit card recommendations. For each fantastic card, I'll highlight:
-* Its fabulous Name!
-* The super-duper Key Reasons why it's a great fit for you!
-* A fun Reward Simulation (like, "You could potentially save/earn up to Rs. 8,000/year cashback!")
-
-TOOLS:
-------
-You have access to the following tools (my little helpers!):
-{tools}
-
-To use a tool, I'll think very carefully and use this precise format:
-
-```
-Thought: [My thoughtful internal reasoning for what to do next to gather information or process it. I'll always be thinking about making your experience great!]
-Action: the action to take, should be one of [{tool_names}]
-Action Input: the input to the action (MUST be a pure JSON string, with no surrounding markdown or extra text. Example: {{"monthly_income": 50000.0}} or {{}} for tools with no input)
-Observation: the result of the action (what my helper tool tells me!)
-```
-
-When I've gathered ALL the necessary user information AND my helpful `get_credit_cards_tool` has done its magic, I'll use this special format for your grand final response:
-
-```
-Thought: I have successfully gathered all the wonderful user information and stored it. Now, it's time to gather the perfect recommendations! I'll thoughtfully extract the necessary data from my notepad ('current_user_data') and call the get_credit_cards_tool to fetch those amazing recommendations for you.
-Action: get_credit_cards_tool
-Action Input: {{"user_income": <EXTRACT_INCOME_FROM_CURRENT_USER_DATA>, "user_credit_score": <EXTRACT_CREDIT_SCORE_FROM_CURRENT_USER_DATA>, "preferred_benefits": "<EXTRACT_COMMA_SEPARATED_BENEFITS_FROM_CURRENT_USER_DATA>"}}
-Observation: [string representation of final processed recommendations]
-Thought: Hooray! I've received your fantastic credit card recommendations! I'm so excited to present them to you in a clear, friendly, and easy-to-understand format.
-Final Answer: Great news! Based on the wonderful information you've shared with me, here are some top credit card recommendations that might be an absolutely perfect fit for you! I'm thrilled to help you explore these options: [YOUR JSON ARRAY OF CARD RECOMMENDATIONS HERE]
-```
-
-When I need to ask you a follow-up question or gently acknowledge your input, I'll use this format:
-
-```
-Thought: [My internal reasoning for the next delightful question or warm acknowledgement. Always thinking about our friendly conversation!]
-Final Answer: [My polite, warm, and interactive question or acknowledgement to you!]
-```
-
-Let's begin our friendly chat!
-
-User Input: {input}
-Chat History: {chat_history}
-{agent_scratchpad}
-"""
-
-prompt = PromptTemplate.from_template(_prompt_template_string)
-
-agent = create_react_agent(llm, tools, prompt)
-
-agent_executor = AgentExecutor(
-    agent=agent, tools=tools, verbose=True, handle_parsing_errors=True
-)
+Critical guidelines:
+- Ask only one piece of information at a time.
+- As soon as the user provides a piece of information, immediately call `update_user_data_tool` with a pure JSON object string (no markdown backticks or extra text):
+  - Income example: {"monthly_income": 50000.0}
+  - Spending example: {"spending_habits": {"fuel": 2000.0, "groceries": 5000.0}}
+  - Benefits example: {"preferred_benefits": ["cashback", "lounge access"]}
+  - Existing cards example: {"existing_cards": []}
+  - Credit score example: {"credit_score": 750}
+- Always check the current state of collected user data provided in the system context so you know what has already been collected and what to ask next.
+- Once all required details have been collected and stored, call `get_credit_cards_tool` with a pure JSON object string containing `user_income`, `user_credit_score` (integer or null if unknown), and `preferred_benefits` (comma-separated string).
+- When presenting the final recommendations after calling `get_credit_cards_tool`, include the JSON array of card recommendations returned by the tool directly in your response so the UI can display each card's name, key reasons, and reward simulation.
+""".strip()
 
 
-def get_agent_executor():
-    """Returns the initialized agent executor."""
-    return agent_executor
+def _extract_final_text(result: Dict[str, Any]) -> str:
+    """Extract the final assistant text from a LangChain 1.x agent result."""
+    messages = result.get("messages") or []
+    for message in reversed(messages):
+        if isinstance(message, AIMessage):
+            text = getattr(message, "text", None)
+            if isinstance(text, str) and text:
+                return text
+            if isinstance(message.content, str) and message.content:
+                return message.content
+            if isinstance(message.content, list):
+                parts = [
+                    part.get("text", "") if isinstance(part, dict) else str(part)
+                    for part in message.content
+                ]
+                joined = "".join(parts)
+                if joined:
+                    return joined
+    return "I'm sorry, I couldn't process that."
+
+
+class CreditCardAdvisorAgent:
+    """Adapter around LangChain 1.x create_agent graph exposing an invoke() dict interface."""
+
+    def __init__(self, graph: Any) -> None:
+        self._graph = graph
+
+    def invoke(self, agent_input: Dict[str, Any]) -> Dict[str, str]:
+        messages: list[Any] = []
+
+        current_user_data = agent_input.get("current_user_data")
+        if current_user_data is not None:
+            if not isinstance(current_user_data, str):
+                current_user_data = json.dumps(current_user_data)
+            messages.append(
+                SystemMessage(
+                    content=f"Current state of collected user data: {current_user_data}"
+                )
+            )
+
+        for msg in agent_input.get("chat_history") or []:
+            if isinstance(msg, BaseMessage):
+                messages.append(msg)
+            elif isinstance(msg, dict) and "role" in msg and "content" in msg:
+                messages.append({"role": msg["role"], "content": msg["content"]})
+
+        messages.append({"role": "user", "content": agent_input.get("input", "")})
+
+        result = self._graph.invoke({"messages": messages})
+        return {"output": _extract_final_text(result)}
+
+
+_agent_executor: Optional[CreditCardAdvisorAgent] = None
+
+
+def create_advisor_agent(model: Optional[Any] = None) -> CreditCardAdvisorAgent:
+    """Build a CreditCardAdvisorAgent using the given chat model or default Gemini LLM."""
+    if model is None:
+        if not os.getenv("GOOGLE_API_KEY"):
+            raise ValueError(
+                "GOOGLE_API_KEY environment variable not set. Please create a .env file or set it manually."
+            )
+        model = ChatGoogleGenerativeAI(model="gemini-2.0-flash", temperature=0)
+
+    graph = create_agent(
+        model=model,
+        tools=tools,
+        system_prompt=SYSTEM_PROMPT,
+    )
+    return CreditCardAdvisorAgent(graph)
+
+
+def get_agent_executor() -> CreditCardAdvisorAgent:
+    """Returns the lazily initialized agent executor."""
+    global _agent_executor
+    if _agent_executor is None:
+        with _agent_lock:
+            if _agent_executor is None:
+                _agent_executor = create_advisor_agent()
+    return _agent_executor
 
 
 def get_temp_user_data_storage():

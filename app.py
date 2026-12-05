@@ -9,9 +9,16 @@ from database import init_db, populate_initial_data, clear_duplicate_cards
 
 app = Flask(__name__)
 
-agent_executor = get_agent_executor()
+agent_executor = None
 
 user_sessions = {}
+
+
+def _get_executor():
+    global agent_executor
+    if agent_executor is None:
+        agent_executor = get_agent_executor()
+    return agent_executor
 
 
 def _extract_recommendations(raw_output: str) -> Optional[list]:
@@ -71,7 +78,7 @@ def chat():
 
     ctx_token = set_session_user_data(current_user_data)
     try:
-        agent_response = agent_executor.invoke(agent_input)
+        agent_response = _get_executor().invoke(agent_input)
         raw_agent_output = agent_response.get(
             'output', "I'm sorry, I couldn't process that.")
         response_text = raw_agent_output
