@@ -94,6 +94,24 @@ def chat():
     return jsonify({"response": response_text, "recommendations": recommendations})
 
 
+@app.route('/reset', methods=['POST'])
+def reset_session():
+    """Clears stored chat history and user profile data for the given session."""
+    if not request.is_json:
+        return jsonify({"status": "error", "message": "Invalid request: Expected JSON content."}), 400
+
+    request_data = request.get_json(silent=True)
+    if not isinstance(request_data, dict):
+        return jsonify({"status": "error", "message": "Invalid request: Expected a JSON object."}), 400
+
+    session_id = request_data.get('session_id')
+    if not isinstance(session_id, str) or not session_id.strip():
+        return jsonify({"status": "error", "message": "Invalid request: 'session_id' must be a non-empty string."}), 400
+
+    cleared = user_sessions.pop(session_id, None) is not None
+    return jsonify({"status": "ok", "cleared": cleared})
+
+
 if __name__ == '__main__':
     init_db()
     clear_duplicate_cards()
