@@ -71,14 +71,18 @@ def add_card(
             return f"Error adding card: {e}"
 
 
-def get_cards_by_criteria(user_income: float, user_credit_score: int, preferred_benefits_list: Optional[List[str]]) -> List[Dict[str, Any]]:
+def get_cards_by_criteria(user_income: float, user_credit_score: Optional[int], preferred_benefits_list: Optional[List[str]]) -> List[Dict[str, Any]]:
     """
-    Retrieves credit cards from the database based on income, credit score, and preferred benefits.
-    If preferred_benefits_list is empty or contains "any", it returns all cards matching income and credit score.
+    Retrieves credit cards from the database based on income, optional credit score, and preferred benefits.
+    If user_credit_score is None, the credit score filter is skipped.
+    If preferred_benefits_list is empty or contains "any", it returns all cards matching eligibility criteria.
     Returns a list of dictionaries, where each dictionary represents a card.
     """
-    query = "SELECT * FROM credit_cards WHERE eligibility_income <= ? AND eligibility_credit_score <= ?"
-    params: List[Any] = [user_income, user_credit_score]
+    query = "SELECT * FROM credit_cards WHERE eligibility_income <= ?"
+    params: List[Any] = [user_income]
+    if user_credit_score is not None:
+        query += " AND eligibility_credit_score <= ?"
+        params.append(user_credit_score)
 
     if preferred_benefits_list and "any" not in [b.lower() for b in preferred_benefits_list]:
         benefit_conditions = []

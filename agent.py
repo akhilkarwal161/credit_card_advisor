@@ -79,10 +79,19 @@ def get_credit_cards_tool(data_json_string: str) -> str:
         preferred_benefits_str = parsed_input_dict.get(
             'preferred_benefits', "")
 
-        if not isinstance(user_income, (int, float)):
+        if isinstance(user_income, bool) or not isinstance(user_income, (int, float)):
             raise ValueError(
                 f"Invalid type for user_income: {type(user_income)}")
-        if not isinstance(user_credit_score, int):
+        if isinstance(user_credit_score, str) and user_credit_score.strip().lower() in ("unknown", "none", ""):
+            user_credit_score = None
+        elif isinstance(user_credit_score, str):
+            try:
+                user_credit_score = int(float(user_credit_score))
+            except ValueError as exc:
+                raise ValueError(f"Invalid value for user_credit_score: {user_credit_score}") from exc
+        elif isinstance(user_credit_score, float) and not isinstance(user_credit_score, bool):
+            user_credit_score = int(user_credit_score)
+        if user_credit_score is not None and (isinstance(user_credit_score, bool) or not isinstance(user_credit_score, int)):
             raise ValueError(
                 f"Invalid type for user_credit_score: {type(user_credit_score)}")
         if not isinstance(preferred_benefits_str, str):
@@ -139,7 +148,15 @@ def update_user_data_tool_func(data_json_string: str) -> str:
                 active_user_data['monthly_income'] = None
 
         if 'spending_habits' in parsed_input_dict and isinstance(parsed_input_dict['spending_habits'], dict):
-            active_user_data['spending_habits'] = parsed_input_dict['spending_habits']
+            cleaned_spending = {}
+            for category, amount in parsed_input_dict['spending_habits'].items():
+                try:
+                    if amount is None or isinstance(amount, bool):
+                        raise ValueError("Non-numeric amount")
+                    cleaned_spending[str(category).strip().lower()] = float(amount)
+                except (ValueError, TypeError):
+                    print(f"Warning: Skipping non-numeric spending value for '{category}': {amount}")
+            active_user_data['spending_habits'] = cleaned_spending
         elif 'spending_habits' in parsed_input_dict:
             logger.warning(
                 "Invalid type for spending_habits: %r",
