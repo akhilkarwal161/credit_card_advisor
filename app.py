@@ -5,7 +5,7 @@ import re  # Import the regex module
 import os  # Import os to access environment variables
 
 # Import only what's necessary from agent.py: the agent executor object and the clear function
-from agent import get_agent_executor, clear_temp_user_data_storage, get_temp_user_data_storage
+from agent import get_agent_executor, create_empty_user_data, set_session_user_data, reset_session_user_data
 from database import init_db, populate_initial_data, clear_duplicate_cards
 
 app = Flask(__name__)
@@ -33,19 +33,18 @@ def chat():
         print("Warning: Incoming request is not JSON or has incorrect Content-Type.")
         return jsonify({"response": "Invalid request: Expected JSON content.", "recommendations": []}), 400
 
-    request_data = request.json
-    user_message = request_data.get('message', '') if request_data else ''
-    session_id = request_data.get(
-        'session_id', 'default_session') if request_data else 'default_session'
+    request_data = request.get_json(silent=True)
+    if not isinstance(request_data, dict):
+        return jsonify({"response": "Invalid request: Expected a JSON object.", "recommendations": []}), 400
+    user_message = request_data.get('message', '')
+    session_id = request_data.get('session_id', 'default_session')
 
     # Initialize session data if it does not exist
     if session_id not in user_sessions:
         user_sessions[session_id] = {
             'chat_history': [],  # Stores messages for the LangChain agent's context
+            'user_data': create_empty_user_data(),
         }
-        # For simplicity in this demo, we'll clear the global temp storage on a new "session".
-        # In a multi-user app, you'd manage per-session state more robustly (e.g., in a database).
-        clear_temp_user_data_storage()
 
     session_data = user_sessions[session_id]
     chat_history = session_data['chat_history']
@@ -54,8 +53,8 @@ def chat():
     # This will be populated if the agent's output contains structured recommendations
     recommendations = []
 
-    # Retrieve the current state of user data to pass to the agent (for agent's internal awareness)
-    current_user_data = get_temp_user_data_storage()
+    # Retrieve the session-scoped user data without touching other active sessions
+    current_user_data = session_data['user_data']
 
     # Prepare input for the agent
     agent_input = {
@@ -65,6 +64,7 @@ def chat():
         "current_user_data": json.dumps(current_user_data)
     }
 
+    ctx_token = set_session_user_data(current_user_data)
     try:
         # Invoke the LangChain agent to get a response
         agent_response = agent_executor.invoke(agent_input)
@@ -106,6 +106,8 @@ def chat():
         response_text = "I apologize, I encountered an internal error. Could you please rephrase or try again?"
         # Clear recommendations on agent invocation error
         recommendations = []
+    finally:
+        reset_session_user_data(ctx_token)
 
     # Update chat history with the user's message and agent's response
     # The 'response_text' here should only be the conversational part
@@ -128,4 +130,5 @@ if __name__ == '__main__':
     # Get the port from environment variable, default to 8080 if not set (Cloud Run will set this)
     port = int(os.environ.get('PORT', 8080))
     # Listen on all interfaces and dynamic port
-    app.run(host='0.0.0.0', port=port, debug=True)
+    debug_mode = os.environ.get('FLASK_DEBUG', 'false').lower() in ('1', 'true', 'yes')
+    app.run(host='0.0.0.0', port=port, debug=debug_mode)

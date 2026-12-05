@@ -54,22 +54,58 @@ function handleKeyPress(event) {
     }
 }
 
+function sanitizeHttpUrl(rawUrl, fallback = '') {
+    if (!rawUrl || typeof rawUrl !== 'string') return fallback;
+    const trimmed = rawUrl.trim();
+    if (trimmed === '#') return '#';
+    try {
+        const parsed = new URL(trimmed, window.location.origin);
+        if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+            return parsed.href;
+        }
+    } catch (e) {}
+    return fallback;
+}
+
 function displayRecommendations(cards) {
-    chatWindow.style.display = 'none'; // Hide chat 
-    document.querySelector('.input-area').style.display = 'none'; // Hide input area 
-    recommendationsSummary.style.display = 'block'; // Show summary 
-    cardList.innerHTML = ''; // Clear previous recommendations
+    chatWindow.style.display = 'none'; // Hide chat
+    document.querySelector('.input-area').style.display = 'none'; // Hide input area
+    recommendationsSummary.style.display = 'block'; // Show summary
+    cardList.textContent = ''; // Clear previous recommendations
 
     cards.forEach(card => {
         const cardItem = document.createElement('div');
         cardItem.classList.add('card-item');
-        cardItem.innerHTML = `
-            <img src="${card.image_url}" alt="${card.card_name}">
-            <h3>${card.card_name}</h3>
-            <p class="reasons">${card.key_reasons}</p>
-            <p class="reward-sim">${card.reward_simulation}</p>
-            <a href="${card.affiliate_link}" target="_blank">Apply Now</a>
-        `;
+
+        const safeImgUrl = sanitizeHttpUrl(card.image_url, '');
+        if (safeImgUrl) {
+            const img = document.createElement('img');
+            img.src = safeImgUrl;
+            img.alt = card.card_name || 'Credit card';
+            cardItem.appendChild(img);
+        }
+
+        const heading = document.createElement('h3');
+        heading.textContent = card.card_name || '';
+        cardItem.appendChild(heading);
+
+        const reasons = document.createElement('p');
+        reasons.className = 'reasons';
+        reasons.textContent = card.key_reasons || '';
+        cardItem.appendChild(reasons);
+
+        const rewardSim = document.createElement('p');
+        rewardSim.className = 'reward-sim';
+        rewardSim.textContent = card.reward_simulation || '';
+        cardItem.appendChild(rewardSim);
+
+        const link = document.createElement('a');
+        link.href = sanitizeHttpUrl(card.affiliate_link, '#');
+        link.target = '_blank';
+        link.rel = 'noopener noreferrer';
+        link.textContent = 'Apply Now';
+        cardItem.appendChild(link);
+
         cardList.appendChild(cardItem);
     });
 }
