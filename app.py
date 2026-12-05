@@ -1,20 +1,31 @@
-# app.py
+from typing import Optional
 from flask import Flask, render_template, request, jsonify
 import json
-import re  # Import the regex module
-import os  # Import os to access environment variables
+import re
+import os
 
-# Import only what's necessary from agent.py: the agent executor object and the clear function
 from agent import get_agent_executor, create_empty_user_data, set_session_user_data, reset_session_user_data
 from database import init_db, populate_initial_data, clear_duplicate_cards
 
 app = Flask(__name__)
 
-# Initialize the LangChain agent executor once when the app starts
 agent_executor = get_agent_executor()
 
-# --- Session Management for Chat History ---
-user_sessions = {}  # This will manage chat history per session.
+user_sessions = {}
+
+
+def _extract_recommendations(raw_output: str) -> Optional[list]:
+    """Extract a JSON array of card recommendations from the agent output, if present."""
+    json_match = re.search(r'\[.*\]', raw_output, re.DOTALL)
+    if not json_match:
+        return None
+    json_str = json_match.group(0)
+    try:
+        parsed = json.loads(json_str)
+    except (json.JSONDecodeError, TypeError) as exc:
+        app.logger.warning("Failed to parse potential JSON recommendations (%s...): %s", json_str[:100], exc)
+        return None
+    return parsed if isinstance(parsed, list) else None
 
 
 @app.route('/')
@@ -30,7 +41,7 @@ def chat():
     for dynamic conversation and recommendations.
     """
     if not request.is_json:
-        print("Warning: Incoming request is not JSON or has incorrect Content-Type.")
+        app.logger.warning("Incoming /chat request is not JSON or has incorrect Content-Type.")
         return jsonify({"response": "Invalid request: Expected JSON content.", "recommendations": []}), 400
 
     request_data = request.get_json(silent=True)
@@ -39,78 +50,44 @@ def chat():
     user_message = request_data.get('message', '')
     session_id = request_data.get('session_id', 'default_session')
 
-    # Initialize session data if it does not exist
     if session_id not in user_sessions:
         user_sessions[session_id] = {
-            'chat_history': [],  # Stores messages for the LangChain agent's context
+            'chat_history': [],
             'user_data': create_empty_user_data(),
         }
 
     session_data = user_sessions[session_id]
     chat_history = session_data['chat_history']
-
-    response_text = ""
-    # This will be populated if the agent's output contains structured recommendations
-    recommendations = []
-
-    # Retrieve the session-scoped user data without touching other active sessions
     current_user_data = session_data['user_data']
 
-    # Prepare input for the agent
+    response_text = ""
+    recommendations = []
+
     agent_input = {
         "input": user_message,
         "chat_history": chat_history,
-        # Pass as JSON string
         "current_user_data": json.dumps(current_user_data)
     }
 
     ctx_token = set_session_user_data(current_user_data)
     try:
-        # Invoke the LangChain agent to get a response
         agent_response = agent_executor.invoke(agent_input)
         raw_agent_output = agent_response.get(
             'output', "I'm sorry, I couldn't process that.")
-
-        # Default conversational response if no structured recommendations are found/extracted
         response_text = raw_agent_output
 
-        # --- Extract structured recommendations from agent's response if available ---
-        # Use regex to find a JSON array pattern (starting with '[' and ending with ']')
-        json_match = re.search(r'\[.*\]', raw_agent_output, re.DOTALL)
+        parsed_recommendations = _extract_recommendations(raw_agent_output)
+        if parsed_recommendations is not None:
+            recommendations = parsed_recommendations
+            response_text = "Here are some credit card recommendations based on your preferences:"
 
-        if json_match:
-            json_str = json_match.group(0)  # Get the matched JSON string
-            try:
-                parsed_recommendations = json.loads(json_str)
-                if isinstance(parsed_recommendations, list):
-                    recommendations = parsed_recommendations
-
-                    # Set a generic conversational intro for the chat window
-                    response_text = "Here are some credit card recommendations based on your preferences:"
-
-                    # Optionally, you could also remove the JSON part from raw_agent_output
-                    # if you wanted to display any non-JSON text the agent provided.
-                    # For now, we prioritize the clean intro + structured recommendations.
-
-            except json.JSONDecodeError as e:
-                print(
-                    f"Warning: Regex found potential JSON, but JSONDecodeError occurred: {json_str[:100]}... Error: {e}")
-                # If parsing fails, the original raw_agent_output remains in response_text
-            except Exception as parse_e:
-                print(
-                    f"Warning: General error parsing potential JSON from agent's recommendations: {parse_e}")
-                # If any other parsing error occurs, keep the original response_text
-
-    except Exception as e:
-        print(f"Error invoking agent: {e}")
+    except Exception as exc:
+        app.logger.error("Error invoking agent: %s", exc)
         response_text = "I apologize, I encountered an internal error. Could you please rephrase or try again?"
-        # Clear recommendations on agent invocation error
         recommendations = []
     finally:
         reset_session_user_data(ctx_token)
 
-    # Update chat history with the user's message and agent's response
-    # The 'response_text' here should only be the conversational part
     chat_history.append({"role": "user", "content": user_message})
     chat_history.append({"role": "assistant", "content": response_text})
 
@@ -118,17 +95,11 @@ def chat():
 
 
 if __name__ == '__main__':
-    # Initialize the SQLite database (creates the file and table if they don't exist).
     init_db()
-
-    # Clear any duplicate entries before populating
     clear_duplicate_cards()
-
-    # Populate the database with initial dummy data
     populate_initial_data()
 
-    # Get the port from environment variable, default to 8080 if not set (Cloud Run will set this)
+    # Default to 8080 for Cloud Run compatibility when PORT is unset
     port = int(os.environ.get('PORT', 8080))
-    # Listen on all interfaces and dynamic port
     debug_mode = os.environ.get('FLASK_DEBUG', 'false').lower() in ('1', 'true', 'yes')
     app.run(host='0.0.0.0', port=port, debug=debug_mode)

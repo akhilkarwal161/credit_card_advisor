@@ -1,41 +1,45 @@
-# database.py
+from contextlib import closing
 import sqlite3
-import json  # Used for storing spending_habits as JSON string if needed, or just for string representation
 from typing import Optional, List, Dict, Any
 
 DATABASE_NAME = 'credit_cards.db'
+
+_UPDATABLE_CARD_COLUMNS = frozenset({
+    'name', 'issuer', 'joining_fee', 'annual_fee', 'reward_type',
+    'reward_rate', 'eligibility_income', 'eligibility_credit_score',
+    'special_perks', 'affiliate_link', 'image_url',
+})
 
 
 def get_db_connection():
     """Establishes a connection to the SQLite database and sets row_factory to sqlite3.Row."""
     conn = sqlite3.connect(DATABASE_NAME)
-    # Set row_factory to sqlite3.Row to allow accessing columns by name (like a dictionary)
     conn.row_factory = sqlite3.Row
     return conn
 
+
 def init_db():
     """Initializes the SQLite database and creates the credit_cards table if it doesn't exist."""
-    conn = get_db_connection()
-    cursor = conn.cursor()
-    cursor.execute('''
-        CREATE TABLE IF NOT EXISTS credit_cards (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            name TEXT NOT NULL,
-            issuer TEXT NOT NULL,
-            joining_fee REAL NOT NULL,
-            annual_fee REAL NOT NULL,
-            reward_type TEXT NOT NULL,
-            reward_rate REAL NOT NULL,
-            eligibility_income REAL NOT NULL,
-            eligibility_credit_score INTEGER NOT NULL,
-            special_perks TEXT,
-            affiliate_link TEXT,
-            image_url TEXT,
-            UNIQUE(name, issuer) ON CONFLICT IGNORE
-        );
-    ''')
-    conn.commit()
-    conn.close()
+    with closing(get_db_connection()) as conn:
+        cursor = conn.cursor()
+        cursor.execute('''
+            CREATE TABLE IF NOT EXISTS credit_cards (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                name TEXT NOT NULL,
+                issuer TEXT NOT NULL,
+                joining_fee REAL NOT NULL,
+                annual_fee REAL NOT NULL,
+                reward_type TEXT NOT NULL,
+                reward_rate REAL NOT NULL,
+                eligibility_income REAL NOT NULL,
+                eligibility_credit_score INTEGER NOT NULL,
+                special_perks TEXT,
+                affiliate_link TEXT,
+                image_url TEXT,
+                UNIQUE(name, issuer) ON CONFLICT IGNORE
+            );
+        ''')
+        conn.commit()
     print("Database initialized successfully.")
 
 
@@ -45,28 +49,26 @@ def add_card(
     affiliate_link: Optional[str], image_url: Optional[str]
 ) -> str:
     """Inserts a new credit card into the database."""
-    conn = get_db_connection()
-    cursor = conn.cursor()
-    try:
-        cursor.execute('''
-            INSERT INTO credit_cards (
+    with closing(get_db_connection()) as conn:
+        cursor = conn.cursor()
+        try:
+            cursor.execute('''
+                INSERT INTO credit_cards (
+                    name, issuer, joining_fee, annual_fee, reward_type, reward_rate,
+                    eligibility_income, eligibility_credit_score, special_perks,
+                    affiliate_link, image_url
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ''', (
                 name, issuer, joining_fee, annual_fee, reward_type, reward_rate,
                 eligibility_income, eligibility_credit_score, special_perks,
                 affiliate_link, image_url
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        ''', (
-            name, issuer, joining_fee, annual_fee, reward_type, reward_rate,
-            eligibility_income, eligibility_credit_score, special_perks,
-            affiliate_link, image_url
-        ))
-        conn.commit()
-        return f"Card '{name}' from '{issuer}' added successfully."
-    except sqlite3.IntegrityError:
-        return f"Error: A card with the name '{name}' and issuer '{issuer}' already exists. Skipping."
-    except Exception as e:
-        return f"Error adding card: {e}"
-    finally:
-        conn.close()
+            ))
+            conn.commit()
+            return f"Card '{name}' from '{issuer}' added successfully."
+        except sqlite3.IntegrityError:
+            return f"Error: A card with the name '{name}' and issuer '{issuer}' already exists. Skipping."
+        except Exception as e:
+            return f"Error adding card: {e}"
 
 
 def get_cards_by_criteria(user_income: float, user_credit_score: Optional[int], preferred_benefits_list: Optional[List[str]]) -> List[Dict[str, Any]]:
@@ -76,9 +78,6 @@ def get_cards_by_criteria(user_income: float, user_credit_score: Optional[int], 
     If preferred_benefits_list is empty or contains "any", it returns all cards matching eligibility criteria.
     Returns a list of dictionaries, where each dictionary represents a card.
     """
-    conn = get_db_connection()
-    cursor = conn.cursor()
-
     query = "SELECT * FROM credit_cards WHERE eligibility_income <= ?"
     params: List[Any] = [user_income]
     if user_credit_score is not None:
@@ -86,25 +85,21 @@ def get_cards_by_criteria(user_income: float, user_credit_score: Optional[int], 
         params.append(user_credit_score)
 
     if preferred_benefits_list and "any" not in [b.lower() for b in preferred_benefits_list]:
-        # Build dynamic WHERE clause for benefits
         benefit_conditions = []
         for benefit in preferred_benefits_list:
-            # Search for benefit in special_perks or reward_type (case-insensitive)
             benefit_conditions.append(
                 "(LOWER(special_perks) LIKE LOWER(?) OR LOWER(reward_type) LIKE LOWER(?))")
             params.extend([f"%{benefit}%", f"%{benefit}%"])
 
-        # Use 'AND' to combine criteria, and 'OR' for multiple benefits
         query += " AND (" + " OR ".join(benefit_conditions) + ")"
 
-    # Order by eligibility for more accessible cards first, then by potential reward rate
     query += " ORDER BY eligibility_income ASC, eligibility_credit_score ASC, reward_rate DESC"
 
-    cursor.execute(query, params)
-    raw_cards_rows = cursor.fetchall()
-    conn.close()
+    with closing(get_db_connection()) as conn:
+        cursor = conn.cursor()
+        cursor.execute(query, params)
+        raw_cards_rows = cursor.fetchall()
 
-    # Convert sqlite3.Row objects to standard Python dictionaries
     return [dict(row) for row in raw_cards_rows]
 
 
@@ -113,32 +108,21 @@ def clear_duplicate_cards():
     Removes duplicate credit card entries from the database, keeping one instance.
     Duplicates are identified by matching 'name' and 'issuer'.
     """
-    conn = get_db_connection()
-    cursor = conn.cursor()
-
-    try:
-        # Create a temporary table with unique rows
-        cursor.execute('''
-            CREATE TEMPORARY TABLE IF NOT EXISTS temp_credit_cards AS
-            SELECT * FROM credit_cards GROUP BY name, issuer;
-        ''')
-
-        # Clear the original table
-        cursor.execute('DELETE FROM credit_cards;')
-
-        # Insert unique rows back into the original table
-        cursor.execute(
-            'INSERT INTO credit_cards SELECT * FROM temp_credit_cards;')
-
-        # Drop the temporary table
-        cursor.execute('DROP TABLE temp_credit_cards;')
-
-        conn.commit()
-        print("Duplicate entries removed from the database.")
-    except Exception as e:
-        print(f"Error clearing duplicate cards: {e}")
-    finally:
-        conn.close()
+    with closing(get_db_connection()) as conn:
+        cursor = conn.cursor()
+        try:
+            cursor.execute('''
+                CREATE TEMPORARY TABLE IF NOT EXISTS temp_credit_cards AS
+                SELECT * FROM credit_cards GROUP BY name, issuer;
+            ''')
+            cursor.execute('DELETE FROM credit_cards;')
+            cursor.execute(
+                'INSERT INTO credit_cards SELECT * FROM temp_credit_cards;')
+            cursor.execute('DROP TABLE temp_credit_cards;')
+            conn.commit()
+            print("Duplicate entries removed from the database.")
+        except Exception as e:
+            print(f"Error clearing duplicate cards: {e}")
 
 
 def populate_initial_data():
@@ -146,15 +130,17 @@ def populate_initial_data():
     Populates the database with initial dummy credit card data if the database is empty.
     This prevents re-adding data on every run after the initial setup.
     """
-    conn = get_db_connection()
-    cursor = conn.cursor()
-    cursor.execute("SELECT COUNT(*) FROM credit_cards")
-    count = cursor.fetchone()[0]
-    conn.close()  # Close connection after count
+    with closing(get_db_connection()) as conn:
+        cursor = conn.cursor()
+        cursor.execute("SELECT COUNT(*) FROM credit_cards")
+        count = cursor.fetchone()[0]
 
-    if count == 0:
-        print("Adding dummy data...")
-        cards_to_add = [
+    if count != 0:
+        print("Database already contains data, skipping dummy data addition.")
+        return
+
+    print("Adding dummy data...")
+    cards_to_add = [
             ("HDFC Diners Club Black Metal Edition Credit Card", "HDFC Bank", 10000.0, 10000.0, "Travel Points", 0.0333, 60000.0, 750,
              "Unlimited airport lounge access (primary & add-on), High base rewards rate, 10X reward points on SmartBuy, 2X on weekend dining, 1:1 redemption, Club Marriott, Amazon, Swiggy One annual memberships, Low forex markup fee 2%, 10000 RP on Rs. 4 lakh spend per quarter, 6 complimentary golf games per quarter", "#", "https://www.paisabazaar.com/wp-content/uploads/2024/04/HDFC-Diners-Club-Black-Credit-Card.png"),
             ("Axis Bank Reserve Credit Card", "Axis Bank", 50000.0, 50000.0, "Travel Points", 0.04, 70000.0, 760,
@@ -199,68 +185,62 @@ def populate_initial_data():
              "#", "https://www.paisabazaar.com/wp-content/webp-express/webp-images/doc-root/wp-content/uploads/2021/12/ICICI-Bank-HPCL-Super-Saver-Credit-Card-300x190.png.webp"),
             ("IndianOil Axis Bank Credit Card", "Axis Bank", 500.0, 500.0, "Fuel", 0.01, 10000.0, 630,
              "4% value back on fuel spends at any IOCL outlet, 1% value back on online shopping, EDGE rewards equivalent to 1st fuel spend up to Rs. 250 welcome bonus, Discount on booking movie tickets via BookMyShow, Discount on dining bills at partner restaurants", "#", "https://www.paisabazaar.com/wp-content/uploads/2019/12/Indianoil-Axis.jpg")
-        ]
-        for card_data in cards_to_add:
-            # Use add_card to ensure integrity check and proper insertion
-            add_card(*card_data)
-        print("Dummy data added successfully.")
-    else:
-        print("Database already contains data, skipping dummy data addition.")
+    ]
+    for card_data in cards_to_add:
+        add_card(*card_data)
+    print("Dummy data added successfully.")
 
 
 def get_card_by_name(card_name: str) -> Optional[Dict[str, Any]]:
-    conn = get_db_connection()
-    cursor = conn.cursor()
-    cursor.execute("SELECT * FROM credit_cards WHERE name = ?", (card_name,))
-    card = cursor.fetchone()
-    conn.close()
+    """Retrieves a single credit card by exact name, or None if not found."""
+    with closing(get_db_connection()) as conn:
+        cursor = conn.cursor()
+        cursor.execute("SELECT * FROM credit_cards WHERE name = ?", (card_name,))
+        card = cursor.fetchone()
     return dict(card) if card else None
 
 
 def update_card(card_id: int, **kwargs: Any) -> str:
-    conn = get_db_connection()
-    cursor = conn.cursor()
+    """Updates allowed fields on a credit card row by id."""
     set_clauses = []
-    params = []
+    params: List[Any] = []
     for key, value in kwargs.items():
-        if key in ['name', 'issuer', 'joining_fee', 'annual_fee', 'reward_type', 'reward_rate',
-                   'eligibility_income', 'eligibility_credit_score', 'special_perks',
-                   'affiliate_link', 'image_url']:  # Ensure only valid columns are updated
+        if key in _UPDATABLE_CARD_COLUMNS:
             set_clauses.append(f"{key} = ?")
             params.append(value)
-    params.append(card_id)
 
-    if set_clauses:
-        query = f"UPDATE credit_cards SET {', '.join(set_clauses)} WHERE id = ?;"
+    if not set_clauses:
+        return "No valid fields to update."
+
+    params.append(card_id)
+    query = f"UPDATE credit_cards SET {', '.join(set_clauses)} WHERE id = ?;"
+
+    with closing(get_db_connection()) as conn:
+        cursor = conn.cursor()
         try:
             cursor.execute(query, params)
             conn.commit()
             return "Card updated successfully."
         except Exception as e:
             return f"Error updating card: {e}"
-        finally:
-            conn.close()
-    conn.close()
-    return "No valid fields to update."
 
 
 def delete_card(card_id: int) -> str:
-    conn = get_db_connection()
-    cursor = conn.cursor()
-    try:
-        cursor.execute("DELETE FROM credit_cards WHERE id = ?;", (card_id,))
-        conn.commit()
-        return "Card deleted successfully."
-    except Exception as e:
-        return f"Error deleting card: {e}"
-    finally:
-        conn.close()
+    """Deletes a credit card row by id."""
+    with closing(get_db_connection()) as conn:
+        cursor = conn.cursor()
+        try:
+            cursor.execute("DELETE FROM credit_cards WHERE id = ?;", (card_id,))
+            conn.commit()
+            return "Card deleted successfully."
+        except Exception as e:
+            return f"Error deleting card: {e}"
 
 
 def get_all_cards() -> List[Dict[str, Any]]:
-    conn = get_db_connection()
-    cursor = conn.cursor()
-    cursor.execute("SELECT * FROM credit_cards;")
-    all_cards = cursor.fetchall()
-    conn.close()
+    """Retrieves all credit card records from the database."""
+    with closing(get_db_connection()) as conn:
+        cursor = conn.cursor()
+        cursor.execute("SELECT * FROM credit_cards;")
+        all_cards = cursor.fetchall()
     return [dict(row) for row in all_cards]
