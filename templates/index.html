@@ -63,23 +63,62 @@
             chatHistoryDiv.scrollTop = chatHistoryDiv.scrollHeight; // Auto-scroll to latest
         }
 
+        function sanitizeHttpUrl(rawUrl, fallback = '') {
+            if (!rawUrl || typeof rawUrl !== 'string') return fallback;
+            const trimmed = rawUrl.trim();
+            if (trimmed === '#') return '#';
+            try {
+                const parsed = new URL(trimmed, window.location.origin);
+                if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+                    return parsed.href;
+                }
+            } catch (e) {}
+            return fallback;
+        }
+
         function displayRecommendations(cards) {
-            cardList.innerHTML = ''; // Clear previous recommendations
+            cardList.textContent = ''; // Clear previous recommendations
             if (cards && cards.length > 0) {
                 recommendationsSummary.classList.remove('hidden'); // Show summary container
                 cards.forEach(card => {
                     const cardItem = document.createElement('div');
                     cardItem.classList.add('bg-white', 'rounded-lg', 'shadow-md', 'p-4', 'flex', 'flex-col', 'space-y-3', 'border', 'border-gray-200', 'transition-transform', 'duration-200', 'ease-in-out', 'hover:scale-105');
-                    
-                    cardItem.innerHTML = `
-                        <img src="${card.image_url}" 
-                             alt="${card.card_name}" 
-                             class="max-w-[150px] h-auto mx-auto rounded-md border border-gray-200 p-2 object-contain">
-                        <h3 class="text-lg font-semibold text-gray-800 text-center">${card.card_name}</h3>
-                        <p class="text-sm text-gray-600 text-center"><strong>Key Reasons:</strong> ${card.key_reasons}</p>
-                        <p class="text-base font-bold text-green-600 text-center">${card.reward_simulation}</p>
-                        <a href="${card.affiliate_link || '#'}" target="_blank" class="mt-auto block text-center bg-green-500 text-white py-2 px-4 rounded-full hover:bg-green-600 transition-colors duration-200">Learn More & Apply</a>
-                    `;
+
+                    const safeImgUrl = sanitizeHttpUrl(card.image_url, '');
+                    if (safeImgUrl) {
+                        const img = document.createElement('img');
+                        img.src = safeImgUrl;
+                        img.alt = card.card_name || 'Credit card';
+                        img.className = 'max-w-[150px] h-auto mx-auto rounded-md border border-gray-200 p-2 object-contain';
+                        cardItem.appendChild(img);
+                    }
+
+                    const title = document.createElement('h3');
+                    title.className = 'text-lg font-semibold text-gray-800 text-center';
+                    title.textContent = card.card_name || '';
+                    cardItem.appendChild(title);
+
+                    const reasonsP = document.createElement('p');
+                    reasonsP.className = 'text-sm text-gray-600 text-center';
+                    const strong = document.createElement('strong');
+                    strong.textContent = 'Key Reasons: ';
+                    reasonsP.appendChild(strong);
+                    reasonsP.appendChild(document.createTextNode(card.key_reasons || ''));
+                    cardItem.appendChild(reasonsP);
+
+                    const rewardP = document.createElement('p');
+                    rewardP.className = 'text-base font-bold text-green-600 text-center';
+                    rewardP.textContent = card.reward_simulation || '';
+                    cardItem.appendChild(rewardP);
+
+                    const link = document.createElement('a');
+                    link.href = sanitizeHttpUrl(card.affiliate_link, '#');
+                    link.target = '_blank';
+                    link.rel = 'noopener noreferrer';
+                    link.className = 'mt-auto block text-center bg-green-500 text-white py-2 px-4 rounded-full hover:bg-green-600 transition-colors duration-200';
+                    link.textContent = 'Learn More & Apply';
+                    cardItem.appendChild(link);
+
                     cardList.appendChild(cardItem);
                 });
                 recommendationsSummary.scrollTop = 0; // Scroll recommendations to top
