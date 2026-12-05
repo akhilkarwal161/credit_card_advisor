@@ -33,10 +33,11 @@ def chat():
         print("Warning: Incoming request is not JSON or has incorrect Content-Type.")
         return jsonify({"response": "Invalid request: Expected JSON content.", "recommendations": []}), 400
 
-    request_data = request.json
-    user_message = request_data.get('message', '') if request_data else ''
-    session_id = request_data.get(
-        'session_id', 'default_session') if request_data else 'default_session'
+    request_data = request.get_json(silent=True)
+    if not isinstance(request_data, dict):
+        return jsonify({"response": "Invalid request: Expected a JSON object.", "recommendations": []}), 400
+    user_message = request_data.get('message', '')
+    session_id = request_data.get('session_id', 'default_session')
 
     # Initialize session data if it does not exist
     if session_id not in user_sessions:
@@ -128,4 +129,5 @@ if __name__ == '__main__':
     # Get the port from environment variable, default to 8080 if not set (Cloud Run will set this)
     port = int(os.environ.get('PORT', 8080))
     # Listen on all interfaces and dynamic port
-    app.run(host='0.0.0.0', port=port, debug=True)
+    debug_mode = os.environ.get('FLASK_DEBUG', 'false').lower() in ('1', 'true', 'yes')
+    app.run(host='0.0.0.0', port=port, debug=debug_mode)
