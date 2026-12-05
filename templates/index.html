@@ -7,25 +7,74 @@
     <script src="https://cdn.tailwindcss.com"></script>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
 </head>
-<body class="bg-gray-100 flex flex-col items-center justify-center min-h-screen p-4" style="font-family: 'Inter', system-ui, -apple-system, sans-serif;">
-    <main class="bg-white rounded-xl shadow-lg w-full max-w-3xl flex flex-col h-[85vh] overflow-hidden">
-        <header class="py-5 px-6 border-b border-gray-200">
-            <h1 class="text-2xl sm:text-3xl font-bold text-gray-900 text-center">Credit Card Advisor</h1>
+<body class="bg-gray-100 flex flex-col items-center justify-center min-h-screen p-3 sm:p-4" style="font-family: 'Inter', system-ui, -apple-system, sans-serif;">
+    <main class="bg-white rounded-xl shadow-lg w-full max-w-5xl flex flex-col h-[90vh] overflow-hidden">
+        <header class="py-4 px-5 sm:px-6 border-b border-gray-200 flex items-center justify-between gap-4 shrink-0">
+            <h1 class="text-xl sm:text-2xl font-bold text-gray-900">Credit Card Advisor</h1>
+            <button
+                id="reset-button"
+                type="button"
+                class="px-3.5 py-2 text-sm font-medium text-gray-700 bg-white border border-gray-300 rounded-lg hover:bg-gray-50 hover:text-gray-900 focus:outline-none focus:ring-2 focus:ring-blue-600 focus:ring-offset-2 transition-colors duration-200"
+            >
+                Start Over
+            </button>
         </header>
 
-        <div id="chat-history" role="log" aria-live="polite" aria-label="Conversation history" class="flex-grow p-5 overflow-y-auto flex flex-col space-y-4 bg-gray-50 border-b border-gray-200">
+        <div id="chat-history" role="log" aria-live="polite" aria-label="Conversation history" class="flex-1 min-h-[140px] p-5 overflow-y-auto flex flex-col space-y-4 bg-gray-50 border-b border-gray-200">
             <div class="max-w-[80%] p-3 rounded-xl bg-white border border-gray-200 text-gray-800 self-start mr-auto rounded-bl-sm shadow-sm">
                 Hello! I'm your credit card advisor. What's your monthly income in INR?
             </div>
         </div>
 
-        <section id="recommendations-summary" aria-label="Recommended credit cards" class="hidden p-5 bg-slate-50 border-t border-gray-200 overflow-y-auto">
-            <h2 class="text-xl font-semibold text-gray-900 mb-4 text-center">Recommended Credit Cards</h2>
-            <div id="card-list" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5 justify-items-center">
+        <section id="recommendations-summary" aria-label="Recommended credit cards" class="hidden max-h-[62%] p-5 bg-slate-50 border-t border-gray-200 overflow-y-auto">
+            <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 mb-4">
+                <div>
+                    <h2 class="text-lg sm:text-xl font-semibold text-gray-900">Recommended Credit Cards</h2>
+                    <p id="compare-status" aria-live="polite" class="text-xs sm:text-sm text-gray-600 mt-0.5">
+                        Select 2–3 cards to compare.
+                    </p>
+                </div>
+                <div class="flex items-center gap-2">
+                    <button
+                        id="clear-selection-button"
+                        type="button"
+                        class="hidden px-3 py-2 text-sm font-medium text-gray-700 bg-white border border-gray-300 rounded-lg hover:bg-gray-50 focus:outline-none focus:ring-2 focus:ring-blue-600 focus:ring-offset-2 transition-colors duration-200"
+                    >
+                        Clear Selection
+                    </button>
+                    <button
+                        id="compare-toggle-button"
+                        type="button"
+                        aria-expanded="false"
+                        aria-controls="comparison-panel"
+                        disabled
+                        class="px-4 py-2 text-sm font-semibold text-white bg-blue-600 rounded-lg shadow-sm hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-600 focus:ring-offset-2 disabled:opacity-50 disabled:cursor-not-allowed transition-colors duration-200"
+                    >
+                        Compare Selected
+                    </button>
+                </div>
+            </div>
+
+            <div id="comparison-panel" role="region" aria-label="Side-by-side card comparison" class="hidden mb-5">
+                <div class="flex items-center justify-between mb-2">
+                    <h3 class="text-base font-semibold text-gray-900">Side-by-Side Comparison</h3>
+                    <button
+                        id="close-comparison-button"
+                        type="button"
+                        class="text-sm font-medium text-gray-600 hover:text-gray-900 focus:outline-none focus:underline"
+                    >
+                        Close
+                    </button>
+                </div>
+                <div id="comparison-table-container" class="overflow-x-auto rounded-lg border border-gray-200 bg-white shadow-sm">
+                </div>
+            </div>
+
+            <div id="card-list" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 items-stretch">
             </div>
         </section>
 
-        <div class="flex p-4 sm:p-5 space-x-3 border-t border-gray-200 bg-white">
+        <div class="flex p-4 sm:p-5 space-x-3 border-t border-gray-200 bg-white shrink-0">
             <label for="user-input" class="sr-only">Your message</label>
             <input type="text" id="user-input" autocomplete="off" placeholder="Type your message..." class="flex-grow px-4 py-3 border border-gray-300 rounded-full text-gray-900 placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-blue-600 focus:border-blue-600">
             <button id="send-button" type="button" class="px-6 py-3 bg-blue-600 text-white font-semibold rounded-full shadow-sm hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-600 focus:ring-offset-2 disabled:opacity-50 disabled:cursor-not-allowed transition-colors duration-200">Send</button>
@@ -33,16 +82,45 @@
     </main>
 
     <script>
+        const INITIAL_GREETING = "Hello! I'm your credit card advisor. What's your monthly income in INR?";
+        const MIN_COMPARE_CARDS = 2;
+        const MAX_COMPARE_CARDS = 3;
+
         const chatHistoryDiv = document.getElementById('chat-history');
         const userInput = document.getElementById('user-input');
         const sendButton = document.getElementById('send-button');
+        const resetButton = document.getElementById('reset-button');
         const recommendationsSummary = document.getElementById('recommendations-summary');
         const cardList = document.getElementById('card-list');
+        const compareStatus = document.getElementById('compare-status');
+        const compareToggleButton = document.getElementById('compare-toggle-button');
+        const clearSelectionButton = document.getElementById('clear-selection-button');
+        const comparisonPanel = document.getElementById('comparison-panel');
+        const comparisonTableContainer = document.getElementById('comparison-table-container');
+        const closeComparisonButton = document.getElementById('close-comparison-button');
 
-        const sessionId = 'user_' + Math.random().toString(36).slice(2, 11);
+        function generateSessionId() {
+            if (window.crypto && typeof window.crypto.randomUUID === 'function') {
+                return 'user_' + window.crypto.randomUUID();
+            }
+            return 'user_' + Math.random().toString(36).slice(2, 11) + '_' + Date.now().toString(36);
+        }
+
+        let sessionId = generateSessionId();
+        let sessionGeneration = 0;
         let isSending = false;
+        let currentRecommendations = [];
+        let selectedCardIndices = new Set();
+        let isComparing = false;
 
         sendButton.addEventListener('click', sendMessage);
+        resetButton.addEventListener('click', resetSession);
+        compareToggleButton.addEventListener('click', toggleComparisonView);
+        clearSelectionButton.addEventListener('click', clearComparisonSelection);
+        closeComparisonButton.addEventListener('click', function() {
+            isComparing = false;
+            updateComparisonControls();
+        });
         userInput.addEventListener('keydown', function(e) {
             if (e.key === 'Enter') {
                 sendMessage();
@@ -83,61 +161,413 @@
             return fallback;
         }
 
+        function parseFiniteNumber(value) {
+            if (typeof value === 'number') {
+                return Number.isFinite(value) ? value : null;
+            }
+            if (typeof value === 'string' && value.trim() !== '') {
+                const parsed = Number(value);
+                return Number.isFinite(parsed) ? parsed : null;
+            }
+            return null;
+        }
+
+        function formatInr(value) {
+            const num = parseFiniteNumber(value);
+            if (num === null) return 'N/A';
+            const hasFraction = !Number.isInteger(num);
+            return new Intl.NumberFormat('en-IN', {
+                style: 'currency',
+                currency: 'INR',
+                minimumFractionDigits: hasFraction ? 2 : 0,
+                maximumFractionDigits: 2
+            }).format(num);
+        }
+
+        function createBreakdownRow(labelText, valueText, options = {}) {
+            const row = document.createElement('div');
+            row.className = options.emphasize
+                ? 'flex items-center justify-between gap-2 pt-1.5 mt-1 border-t border-gray-200'
+                : 'flex items-center justify-between gap-2';
+
+            const dt = document.createElement('dt');
+            dt.className = options.emphasize
+                ? 'text-xs font-semibold text-gray-800'
+                : 'text-xs text-gray-600';
+            dt.textContent = labelText;
+
+            const dd = document.createElement('dd');
+            dd.className = options.valueClass || 'text-xs font-medium text-gray-900 tabular-nums';
+            dd.textContent = valueText;
+
+            row.appendChild(dt);
+            row.appendChild(dd);
+            return row;
+        }
+
+        function createApplyLink(rawUrl, compact = false) {
+            const link = document.createElement('a');
+            link.href = sanitizeHttpUrl(rawUrl, '#');
+            link.target = '_blank';
+            link.rel = 'noopener noreferrer';
+            link.className = compact
+                ? 'inline-block text-center bg-blue-600 text-white text-xs font-medium py-1.5 px-3 rounded-full hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-600 focus:ring-offset-2 transition-colors duration-200 whitespace-nowrap'
+                : 'block text-center bg-blue-600 text-white text-sm font-medium py-2 px-4 rounded-full hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-600 focus:ring-offset-2 transition-colors duration-200';
+            link.textContent = 'Learn More & Apply';
+            return link;
+        }
+
+        function handleCompareToggle(index, checkbox) {
+            if (checkbox.checked) {
+                if (selectedCardIndices.size >= MAX_COMPARE_CARDS) {
+                    checkbox.checked = false;
+                    updateComparisonControls();
+                    return;
+                }
+                selectedCardIndices.add(index);
+            } else {
+                selectedCardIndices.delete(index);
+            }
+            updateComparisonControls();
+        }
+
+        function toggleComparisonView() {
+            if (selectedCardIndices.size < MIN_COMPARE_CARDS) return;
+            isComparing = !isComparing;
+            updateComparisonControls();
+            if (isComparing) {
+                comparisonPanel.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+            }
+        }
+
+        function clearComparisonSelection() {
+            selectedCardIndices.clear();
+            isComparing = false;
+            updateComparisonControls();
+        }
+
+        function renderComparisonTable() {
+            comparisonTableContainer.textContent = '';
+            const orderedIndices = Array.from(selectedCardIndices).sort((a, b) => a - b);
+            const selectedCards = orderedIndices
+                .map(idx => currentRecommendations[idx])
+                .filter(Boolean);
+
+            if (selectedCards.length < MIN_COMPARE_CARDS) {
+                return;
+            }
+
+            const table = document.createElement('table');
+            table.className = 'w-full text-sm text-left border-collapse';
+
+            const caption = document.createElement('caption');
+            caption.className = 'sr-only';
+            caption.textContent = 'Side-by-side comparison of selected credit cards';
+            table.appendChild(caption);
+
+            const thead = document.createElement('thead');
+            thead.className = 'bg-slate-100 border-b border-gray-200';
+            const headerRow = document.createElement('tr');
+
+            const featureTh = document.createElement('th');
+            featureTh.scope = 'col';
+            featureTh.className = 'py-3 px-4 font-semibold text-gray-700 whitespace-nowrap';
+            featureTh.textContent = 'Feature';
+            headerRow.appendChild(featureTh);
+
+            selectedCards.forEach(card => {
+                const th = document.createElement('th');
+                th.scope = 'col';
+                th.className = 'py-3 px-4 font-semibold text-gray-900 min-w-[180px]';
+                th.textContent = card.card_name || 'Credit Card';
+                headerRow.appendChild(th);
+            });
+            thead.appendChild(headerRow);
+            table.appendChild(thead);
+
+            const tbody = document.createElement('tbody');
+            tbody.className = 'divide-y divide-gray-200';
+
+            const rows = [
+                {
+                    label: 'Issuer',
+                    renderCell: card => document.createTextNode(card.issuer || 'N/A')
+                },
+                {
+                    label: 'Joining Fee',
+                    cellClass: 'tabular-nums',
+                    renderCell: card => document.createTextNode(formatInr(card.joining_fee))
+                },
+                {
+                    label: 'Annual Fee',
+                    cellClass: 'tabular-nums',
+                    renderCell: card => document.createTextNode(formatInr(card.annual_fee))
+                },
+                {
+                    label: 'Reward Type',
+                    renderCell: card => document.createTextNode(card.reward_type || 'N/A')
+                },
+                {
+                    label: 'Est. Annual Rewards',
+                    cellClass: 'tabular-nums font-medium text-gray-900',
+                    renderCell: card => document.createTextNode(formatInr(card.estimated_annual_rewards))
+                },
+                {
+                    label: 'Net Annual Benefit',
+                    renderCell: card => {
+                        const netNum = parseFiniteNumber(card.net_benefit);
+                        const span = document.createElement('span');
+                        span.className = 'font-semibold tabular-nums ' + (
+                            netNum !== null && netNum < 0 ? 'text-rose-700' : 'text-emerald-700'
+                        );
+                        span.textContent = formatInr(card.net_benefit);
+                        return span;
+                    }
+                },
+                {
+                    label: 'Key Reasons',
+                    cellClass: 'text-gray-700',
+                    renderCell: card => document.createTextNode(card.key_reasons || 'N/A')
+                },
+                {
+                    label: 'Apply',
+                    renderCell: card => createApplyLink(card.affiliate_link, true)
+                }
+            ];
+
+            rows.forEach(rowSpec => {
+                const tr = document.createElement('tr');
+                tr.className = 'hover:bg-slate-50';
+
+                const th = document.createElement('th');
+                th.scope = 'row';
+                th.className = 'py-3 px-4 font-medium text-gray-700 bg-slate-50/70 whitespace-nowrap align-top';
+                th.textContent = rowSpec.label;
+                tr.appendChild(th);
+
+                selectedCards.forEach(card => {
+                    const td = document.createElement('td');
+                    td.className = 'py-3 px-4 text-gray-800 align-top' + (rowSpec.cellClass ? ' ' + rowSpec.cellClass : '');
+                    td.appendChild(rowSpec.renderCell(card));
+                    tr.appendChild(td);
+                });
+
+                tbody.appendChild(tr);
+            });
+
+            table.appendChild(tbody);
+            comparisonTableContainer.appendChild(table);
+        }
+
+        function updateComparisonControls() {
+            const count = selectedCardIndices.size;
+            const atMax = count >= MAX_COMPARE_CARDS;
+            const hasEnoughCards = currentRecommendations.length >= MIN_COMPARE_CARDS;
+
+            if (count < MIN_COMPARE_CARDS) {
+                isComparing = false;
+            }
+
+            cardList.querySelectorAll('[data-card-index]').forEach(cardEl => {
+                const idx = Number(cardEl.dataset.cardIndex);
+                const isSelected = selectedCardIndices.has(idx);
+                const checkbox = cardEl.querySelector('.compare-checkbox');
+                const label = cardEl.querySelector('.compare-label');
+
+                cardEl.classList.toggle('ring-2', isSelected);
+                cardEl.classList.toggle('ring-blue-600', isSelected);
+                cardEl.classList.toggle('border-blue-600', isSelected);
+                cardEl.classList.toggle('border-gray-200', !isSelected);
+
+                if (checkbox) {
+                    const shouldDisable = !hasEnoughCards || (!isSelected && atMax);
+                    checkbox.checked = isSelected;
+                    checkbox.disabled = shouldDisable;
+                    if (label) {
+                        label.classList.toggle('opacity-50', shouldDisable);
+                        label.classList.toggle('cursor-not-allowed', shouldDisable);
+                        label.classList.toggle('cursor-pointer', !shouldDisable);
+                        label.title = (!isSelected && atMax)
+                            ? `Maximum ${MAX_COMPARE_CARDS} cards can be compared`
+                            : '';
+                    }
+                }
+            });
+
+            if (!hasEnoughCards) {
+                compareStatus.textContent = 'At least 2 cards are needed to compare.';
+            } else if (count === 0) {
+                compareStatus.textContent = `Select ${MIN_COMPARE_CARDS}–${MAX_COMPARE_CARDS} cards to compare.`;
+            } else if (count < MIN_COMPARE_CARDS) {
+                compareStatus.textContent = `${count} of ${MAX_COMPARE_CARDS} selected — select 1 more card to compare.`;
+            } else if (atMax) {
+                compareStatus.textContent = `${count} of ${MAX_COMPARE_CARDS} selected (maximum reached).`;
+            } else {
+                compareStatus.textContent = `${count} of ${MAX_COMPARE_CARDS} selected.`;
+            }
+
+            clearSelectionButton.classList.toggle('hidden', count === 0);
+
+            compareToggleButton.disabled = count < MIN_COMPARE_CARDS;
+            compareToggleButton.setAttribute('aria-expanded', String(isComparing));
+            if (isComparing) {
+                compareToggleButton.textContent = 'Hide Comparison';
+            } else if (count >= MIN_COMPARE_CARDS) {
+                compareToggleButton.textContent = `Compare Selected (${count})`;
+            } else {
+                compareToggleButton.textContent = 'Compare Selected';
+            }
+
+            if (isComparing) {
+                renderComparisonTable();
+                comparisonPanel.classList.remove('hidden');
+            } else {
+                comparisonPanel.classList.add('hidden');
+                comparisonTableContainer.textContent = '';
+            }
+        }
+
         function displayRecommendations(cards) {
             cardList.textContent = '';
-            if (!cards || cards.length === 0) {
+            selectedCardIndices.clear();
+            isComparing = false;
+            currentRecommendations = Array.isArray(cards) ? cards : [];
+
+            if (currentRecommendations.length === 0) {
+                comparisonPanel.classList.add('hidden');
+                comparisonTableContainer.textContent = '';
                 recommendationsSummary.classList.add('hidden');
                 return;
             }
 
             recommendationsSummary.classList.remove('hidden');
-            cards.forEach(card => {
-                const cardItem = document.createElement('div');
-                cardItem.classList.add('bg-white', 'rounded-lg', 'shadow-sm', 'hover:shadow-md', 'p-4', 'flex', 'flex-col', 'space-y-3', 'border', 'border-gray-200', 'transition-shadow', 'duration-200', 'w-full');
+            currentRecommendations.forEach((card, index) => {
+                const cardItem = document.createElement('article');
+                cardItem.dataset.cardIndex = String(index);
+                cardItem.className = 'bg-white rounded-lg shadow-sm hover:shadow-md p-4 flex flex-col space-y-3 border border-gray-200 transition-shadow duration-200 w-full';
 
                 const safeImgUrl = sanitizeHttpUrl(card.image_url, '');
                 if (safeImgUrl) {
                     const img = document.createElement('img');
                     img.src = safeImgUrl;
                     img.alt = card.card_name || 'Credit card';
-                    img.className = 'max-w-[150px] h-auto mx-auto rounded-md border border-gray-200 p-2 object-contain';
+                    img.loading = 'lazy';
+                    img.className = 'max-w-[140px] h-24 mx-auto rounded-md border border-gray-200 p-2 object-contain';
                     cardItem.appendChild(img);
                 }
 
+                if (card.issuer || card.reward_type) {
+                    const metaRow = document.createElement('div');
+                    metaRow.className = 'flex items-center justify-between gap-2 text-xs';
+
+                    const issuerSpan = document.createElement('span');
+                    issuerSpan.className = 'font-medium text-gray-600 truncate';
+                    issuerSpan.textContent = card.issuer || '';
+                    metaRow.appendChild(issuerSpan);
+
+                    if (card.reward_type) {
+                        const badge = document.createElement('span');
+                        badge.className = 'px-2 py-0.5 rounded-full bg-slate-100 text-slate-700 font-medium whitespace-nowrap';
+                        badge.textContent = card.reward_type;
+                        metaRow.appendChild(badge);
+                    }
+                    cardItem.appendChild(metaRow);
+                }
+
                 const title = document.createElement('h3');
-                title.className = 'text-lg font-semibold text-gray-900 text-center';
+                title.className = 'text-base font-semibold text-gray-900';
                 title.textContent = card.card_name || '';
                 cardItem.appendChild(title);
 
+                const breakdown = document.createElement('dl');
+                breakdown.className = 'bg-slate-50 rounded-lg border border-gray-200 p-3 space-y-1.5';
+                const netNum = parseFiniteNumber(card.net_benefit);
+                const netClass = 'text-sm font-semibold tabular-nums ' + (
+                    netNum !== null && netNum < 0 ? 'text-rose-700' : 'text-emerald-700'
+                );
+
+                breakdown.appendChild(createBreakdownRow('Joining Fee', formatInr(card.joining_fee)));
+                breakdown.appendChild(createBreakdownRow('Annual Fee', formatInr(card.annual_fee)));
+                breakdown.appendChild(createBreakdownRow('Est. Annual Rewards', formatInr(card.estimated_annual_rewards)));
+                breakdown.appendChild(createBreakdownRow('Net Annual Benefit', formatInr(card.net_benefit), {
+                    emphasize: true,
+                    valueClass: netClass
+                }));
+                cardItem.appendChild(breakdown);
+
                 const reasonsP = document.createElement('p');
-                reasonsP.className = 'text-sm text-gray-600 text-center';
+                reasonsP.className = 'text-xs text-gray-600 leading-relaxed';
                 const strong = document.createElement('strong');
+                strong.className = 'text-gray-800';
                 strong.textContent = 'Key Reasons: ';
                 reasonsP.appendChild(strong);
                 reasonsP.appendChild(document.createTextNode(card.key_reasons || ''));
                 cardItem.appendChild(reasonsP);
 
-                const rewardP = document.createElement('p');
-                rewardP.className = 'text-base font-semibold text-emerald-700 text-center';
-                rewardP.textContent = card.reward_simulation || '';
-                cardItem.appendChild(rewardP);
+                if (card.reward_simulation) {
+                    const rewardP = document.createElement('p');
+                    rewardP.className = 'text-xs font-medium text-emerald-700';
+                    rewardP.textContent = card.reward_simulation;
+                    cardItem.appendChild(rewardP);
+                }
 
-                const link = document.createElement('a');
-                link.href = sanitizeHttpUrl(card.affiliate_link, '#');
-                link.target = '_blank';
-                link.rel = 'noopener noreferrer';
-                link.className = 'mt-auto block text-center bg-blue-600 text-white font-medium py-2 px-4 rounded-full hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-600 focus:ring-offset-2 transition-colors duration-200';
-                link.textContent = 'Learn More & Apply';
-                cardItem.appendChild(link);
+                const footer = document.createElement('div');
+                footer.className = 'mt-auto pt-3 border-t border-gray-100 flex flex-col gap-2.5';
 
+                const compareLabel = document.createElement('label');
+                compareLabel.className = 'compare-label inline-flex items-center justify-center gap-2 text-sm font-medium text-gray-700 cursor-pointer select-none';
+
+                const checkbox = document.createElement('input');
+                checkbox.type = 'checkbox';
+                checkbox.className = 'compare-checkbox h-4 w-4 rounded border-gray-300 text-blue-600 focus:ring-blue-600';
+                checkbox.setAttribute('aria-label', `Compare ${card.card_name || 'card'}`);
+                checkbox.addEventListener('change', function() {
+                    handleCompareToggle(index, checkbox);
+                });
+
+                const compareText = document.createElement('span');
+                compareText.textContent = 'Compare';
+
+                compareLabel.appendChild(checkbox);
+                compareLabel.appendChild(compareText);
+                footer.appendChild(compareLabel);
+                footer.appendChild(createApplyLink(card.affiliate_link, false));
+
+                cardItem.appendChild(footer);
                 cardList.appendChild(cardItem);
             });
+
+            updateComparisonControls();
             recommendationsSummary.scrollTop = 0;
+        }
+
+        function resetSession() {
+            const previousSessionId = sessionId;
+            sessionGeneration += 1;
+            sessionId = generateSessionId();
+
+            setSendingState(false);
+            userInput.value = '';
+            chatHistoryDiv.textContent = '';
+            addMessage('bot', INITIAL_GREETING);
+            displayRecommendations([]);
+            userInput.focus();
+
+            fetch('/reset', {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json'
+                },
+                body: JSON.stringify({ session_id: previousSessionId })
+            }).catch(() => {});
         }
 
         async function sendMessage() {
             const message = userInput.value.trim();
             if (message === '' || isSending) return;
+
+            const requestGeneration = sessionGeneration;
+            const requestSessionId = sessionId;
 
             addMessage('user', message);
             userInput.value = '';
@@ -149,7 +579,7 @@
                     headers: {
                         'Content-Type': 'application/json'
                     },
-                    body: JSON.stringify({ message: message, session_id: sessionId })
+                    body: JSON.stringify({ message: message, session_id: requestSessionId })
                 });
 
                 if (!response.ok) {
@@ -157,6 +587,8 @@
                 }
 
                 const data = await response.json();
+                if (requestGeneration !== sessionGeneration) return;
+
                 addMessage('bot', data.response);
 
                 if (data.recommendations && Array.isArray(data.recommendations) && data.recommendations.length > 0) {
@@ -166,11 +598,14 @@
                 }
 
             } catch (error) {
+                if (requestGeneration !== sessionGeneration) return;
                 addMessage('bot', 'Sorry, something went wrong while contacting the server. Please try again.');
                 displayRecommendations([]);
             } finally {
-                setSendingState(false);
-                userInput.focus();
+                if (requestGeneration === sessionGeneration) {
+                    setSendingState(false);
+                    userInput.focus();
+                }
             }
         }
     </script>

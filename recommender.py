@@ -11,7 +11,8 @@ def get_card_recommendations(raw_cards: list[dict], user_data: dict) -> list[dic
 
     Returns:
         A list of dictionaries, where each dictionary represents a recommended card
-        with 'card_name', 'image_url', 'key_reasons', 'reward_simulation',
+        with 'card_name', 'issuer', 'joining_fee', 'annual_fee', 'reward_type',
+        'estimated_annual_rewards', 'image_url', 'key_reasons', 'reward_simulation',
         'net_benefit', and 'affiliate_link'. The list is sorted by 'net_benefit'
         in descending order, limited to the top 5 unique cards.
     """
@@ -125,12 +126,21 @@ def get_card_recommendations(raw_cards: list[dict], user_data: dict) -> list[dic
             key_reasons.append(
                 "A strong all-around card based on your overall financial profile.")
 
-        net_annual_benefit = estimated_annual_rewards - \
-            (card['joining_fee'] + card['annual_fee'])
+        joining_fee = float(card['joining_fee'])
+        annual_fee = float(card['annual_fee'])
+        estimated_annual_rewards = round(float(estimated_annual_rewards), 2)
+        net_annual_benefit = round(
+            estimated_annual_rewards - (joining_fee + annual_fee), 2
+        )
 
-        if net_annual_benefit >= 0 or (card['joining_fee'] <= 750 and card['annual_fee'] <= 750):
+        if net_annual_benefit >= 0 or (joining_fee <= 750 and annual_fee <= 750):
             ranked_cards.append({
                 "card_name": card['name'],
+                "issuer": card.get('issuer', ''),
+                "joining_fee": joining_fee,
+                "annual_fee": annual_fee,
+                "reward_type": card.get('reward_type', ''),
+                "estimated_annual_rewards": estimated_annual_rewards,
                 "image_url": card['image_url'],
                 "key_reasons": ", ".join(key_reasons),
                 "reward_simulation": f"You could potentially save/earn up to Rs. {net_annual_benefit:,.2f} per year!",
