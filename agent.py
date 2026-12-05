@@ -1,6 +1,6 @@
-# agent.py
 import os
 import json
+import logging
 from contextvars import ContextVar
 from langchain_google_genai import ChatGoogleGenerativeAI  # type: ignore
 from dotenv import load_dotenv
@@ -8,18 +8,13 @@ from langchain_core.tools import Tool
 from langchain_core.prompts import PromptTemplate
 from langchain.agents import AgentExecutor, create_react_agent
 from typing import Optional, List, Dict, Any
-# Keep for internal type checking if needed later
-from pydantic import BaseModel, Field, ValidationError
-# Import database functions and recommender logic
 from database import get_cards_by_criteria
-from recommender import get_card_recommendations  # Import recommender function
+from recommender import get_card_recommendations
 
-# Load environment variables from a .env file if it exists.
 load_dotenv()
 
-# IMPORTANT: Your API key should be set as an environment variable named GOOGLE_API_KEY.
-# You can do this by creating a .env file in the root of your project.
-# DO NOT commit your API key to version control.
+logger = logging.getLogger(__name__)
+
 if not os.getenv("GOOGLE_API_KEY"):
     raise ValueError(
         "GOOGLE_API_KEY environment variable not set. Please create a .env file or set it manually.")
@@ -43,10 +38,10 @@ _temp_user_data_storage = create_empty_user_data()
 
 
 def _get_active_user_data() -> Dict[str, Any]:
-    data = _session_user_data_var.get()
-    if data is None:
+    session_data = _session_user_data_var.get()
+    if session_data is None:
         return _temp_user_data_storage
-    return data
+    return session_data
 
 
 def set_session_user_data(data: Dict[str, Any]):
@@ -56,22 +51,16 @@ def set_session_user_data(data: Dict[str, Any]):
 def reset_session_user_data(token) -> None:
     _session_user_data_var.reset(token)
 
-# --- Pydantic Models for Internal Type Checking (not directly for tool input schema) ---
-class UserUpdateInput(BaseModel):
-    """Internal model for validating updated user data fields."""
-    monthly_income: Optional[float] = Field(
-        None, description="The user's monthly income in INR.")
-    spending_habits: Optional[Dict[str, float]] = Field(
-        None, description="Approximate monthly spending on categories like fuel, travel, groceries, and dining. Format as a dictionary, e.g., {'fuel': 2000, 'groceries': 5000}.")
-    preferred_benefits: Optional[List[str]] = Field(
-        None, description="List of preferred benefits, e.g., ['cashback', 'lounge access']. If user says 'any', provide ['any'].")
-    existing_cards: Optional[List[str]] = Field(
-        None, description="List of existing credit card names, or an empty list if none.")
-    credit_score: Optional[int] = Field(
-        None, description="The user's approximate credit score (numerical value) or None if unknown.")
 
-
-# --- Tool Functions ---
+def _parse_tool_json(raw_input: str) -> Dict[str, Any]:
+    """Strip accidental markdown backticks and parse a tool's JSON object input."""
+    cleaned = raw_input.strip().strip('`').strip()
+    if not cleaned:
+        raise ValueError("Input string is empty after cleaning.")
+    parsed = json.loads(cleaned)
+    if not isinstance(parsed, dict):
+        raise ValueError(f"Expected a JSON object, got {type(parsed).__name__}.")
+    return parsed
 
 
 def get_credit_cards_tool(data_json_string: str) -> str:
@@ -80,28 +69,16 @@ def get_credit_cards_tool(data_json_string: str) -> str:
     and preferred benefits. It expects a pure JSON string and extracts parameters after parsing.
     Returns a JSON string of a list of recommended cards, each with name, key reasons, and reward simulation.
     """
-    print(
-        f"get_credit_cards_tool: Received raw string input: '{data_json_string}'")
-
     active_user_data = _get_active_user_data()
 
     try:
-        # Aggressively strip any surrounding characters including markdown backticks and whitespace
-        cleaned_json_string = data_json_string.strip().strip('`').strip()
-
-        if not cleaned_json_string:
-            raise ValueError("Input string is empty after cleaning.")
-
-        parsed_input_dict = json.loads(cleaned_json_string)
-        print(
-            f"get_credit_cards_tool: Parsed JSON string: {parsed_input_dict}")
+        parsed_input_dict = _parse_tool_json(data_json_string)
 
         user_income = parsed_input_dict.get('user_income')
         user_credit_score = parsed_input_dict.get('user_credit_score')
         preferred_benefits_str = parsed_input_dict.get(
             'preferred_benefits', "")
 
-        # Basic type checking and error handling for extracted values
         if not isinstance(user_income, (int, float)):
             raise ValueError(
                 f"Invalid type for user_income: {type(user_income)}")
@@ -112,36 +89,32 @@ def get_credit_cards_tool(data_json_string: str) -> str:
             raise ValueError(
                 f"Invalid type for preferred_benefits: {type(preferred_benefits_str)}")
 
+        benefits_list = [
+            b.strip().lower() for b in preferred_benefits_str.split(',')
+        ] if preferred_benefits_str else []
 
-        benefits_list = [b.strip().lower() for b in preferred_benefits_str.split(',')
-                         ] if preferred_benefits_str else []
+        raw_cards = get_cards_by_criteria(
+            user_income,
+            user_credit_score,
+            [] if 'any' in benefits_list else benefits_list,
+        )
 
-        if 'any' in benefits_list:  # Handle "any" as a special case for benefits
-            raw_cards = get_cards_by_criteria(
-                user_income, user_credit_score, [])
-        else:
-            raw_cards = get_cards_by_criteria(
-                user_income, user_credit_score, benefits_list)
-
-        # Use the recommender to get the final, ranked recommendations
         final_recommendations = get_card_recommendations(
             raw_cards, active_user_data)
 
-        # Return the recommendations as a JSON string
         return json.dumps(final_recommendations)
 
     except json.JSONDecodeError as e:
-        print(f"get_credit_cards_tool: JSONDecodeError: {e}")
+        logger.warning("get_credit_cards_tool JSONDecodeError: %s", e)
         return f"Error: Invalid JSON format for get_credit_cards_tool. Please ensure your Action Input is a pure JSON object string: {e}"
     except ValueError as e:
-        print(f"get_credit_cards_tool: ValueError: {e}")
+        logger.warning("get_credit_cards_tool ValueError: %s", e)
         return f"Error: Missing or invalid data types for get_credit_cards_tool: {e}"
     except Exception as e:
-        print(f"get_credit_cards_tool: General Error: {e}")
+        logger.error("get_credit_cards_tool unexpected error: %s", e)
         return f"Error fetching credit card recommendations: {e}"
 
 
-# Expects a single string argument
 def update_user_data_tool_func(data_json_string: str) -> str:
     """
     Updates the active session's user data dictionary with provided information.
@@ -149,93 +122,81 @@ def update_user_data_tool_func(data_json_string: str) -> str:
     """
     active_user_data = _get_active_user_data()
 
-    print(
-        f"update_user_data_tool_func: Received raw string input: '{data_json_string}'")
-
     try:
-        # Aggressively strip any surrounding characters including markdown backticks and whitespace
-        cleaned_json_string = data_json_string.strip().strip('`').strip()
+        parsed_input_dict = _parse_tool_json(data_json_string)
 
-        if not cleaned_json_string:
-            raise ValueError("Input string is empty after cleaning.")
-
-        parsed_input_dict = json.loads(cleaned_json_string)
-        print(
-            f"update_user_data_tool_func: Parsed JSON string: {parsed_input_dict}")
-
-        # Manually update active_user_data with type checking, no explicit conversions unless necessary
         if 'monthly_income' in parsed_input_dict and isinstance(parsed_input_dict['monthly_income'], (int, float)):
             active_user_data['monthly_income'] = parsed_input_dict['monthly_income']
         elif 'monthly_income' in parsed_input_dict and parsed_input_dict['monthly_income'] is not None:
-            # If it's a string, try converting to float, otherwise warn
             try:
                 active_user_data['monthly_income'] = float(
                     parsed_input_dict['monthly_income'])
             except ValueError:
-                print(
-                    f"Warning: Could not convert monthly_income to float: {parsed_input_dict['monthly_income']}")
-                # Reset or handle appropriately
+                logger.warning(
+                    "Could not convert monthly_income to float: %r",
+                    parsed_input_dict['monthly_income'],
+                )
                 active_user_data['monthly_income'] = None
 
         if 'spending_habits' in parsed_input_dict and isinstance(parsed_input_dict['spending_habits'], dict):
             active_user_data['spending_habits'] = parsed_input_dict['spending_habits']
         elif 'spending_habits' in parsed_input_dict:
-            print(
-                f"Warning: Invalid type for spending_habits: {parsed_input_dict['spending_habits']}")
+            logger.warning(
+                "Invalid type for spending_habits: %r",
+                parsed_input_dict['spending_habits'],
+            )
 
         if 'preferred_benefits' in parsed_input_dict and isinstance(parsed_input_dict['preferred_benefits'], list):
             active_user_data['preferred_benefits'] = parsed_input_dict['preferred_benefits']
         elif 'preferred_benefits' in parsed_input_dict:
-            print(
-                f"Warning: Invalid type for preferred_benefits: {parsed_input_dict['preferred_benefits']}")
+            logger.warning(
+                "Invalid type for preferred_benefits: %r",
+                parsed_input_dict['preferred_benefits'],
+            )
 
         if 'existing_cards' in parsed_input_dict and isinstance(parsed_input_dict['existing_cards'], list):
             active_user_data['existing_cards'] = parsed_input_dict['existing_cards']
         elif 'existing_cards' in parsed_input_dict:
-            print(
-                f"Warning: Invalid type for existing_cards: {parsed_input_dict['existing_cards']}")
+            logger.warning(
+                "Invalid type for existing_cards: %r",
+                parsed_input_dict['existing_cards'],
+            )
 
         if 'credit_score' in parsed_input_dict and isinstance(parsed_input_dict['credit_score'], int):
             active_user_data['credit_score'] = parsed_input_dict['credit_score']
         elif 'credit_score' in parsed_input_dict and parsed_input_dict['credit_score'] is not None:
-            # If it's a float, try converting to int, otherwise warn
             try:
                 active_user_data['credit_score'] = int(
                     parsed_input_dict['credit_score'])
             except ValueError:
-                print(
-                    f"Warning: Could not convert credit_score to int: {parsed_input_dict['credit_score']}")
-                # Reset or handle appropriately
+                logger.warning(
+                    "Could not convert credit_score to int: %r",
+                    parsed_input_dict['credit_score'],
+                )
                 active_user_data['credit_score'] = None
 
-        print(
-            f"update_user_data_tool_func: Current active_user_data after merge: {active_user_data}")
         return "User data updated successfully."
     except json.JSONDecodeError as e:
-        print(f"update_user_data_tool_func: JSONDecodeError: {e}")
+        logger.warning("update_user_data_tool_func JSONDecodeError: %s", e)
         return f"Error: Invalid JSON format for data update. Please ensure your Action Input is a pure JSON object string: {e}"
     except Exception as e:
-        print(f"update_user_data_tool_func: General Error during update: {e}")
+        logger.error("update_user_data_tool_func error during update: %s", e)
         return f"Error updating user data: {e}"
 
 
-# List of tools available to the LangChain agent.
 tools = [
     Tool(
         name="get_credit_cards_tool",
         func=get_credit_cards_tool,
-        # Removed args_schema for get_credit_cards_tool to manually parse input
         description="Useful for fetching and processing credit card recommendations. The Action Input MUST be a pure JSON string (e.g., '{\"user_income\": 50000.0, \"user_credit_score\": 750, \"preferred_benefits\": \"cashback\"}'). Do NOT include any markdown formatting like triple backticks (`). Fields: 'user_income' (float), 'user_credit_score' (int), and 'preferred_benefits' (optional, comma-separated string)."
     ),
     Tool(
         name="update_user_data_tool",
         func=update_user_data_tool_func,
-        # args_schema is removed here, as the function now expects a single raw string
         description="Call this tool to update the user's collected data. The Action Input MUST be a pure JSON string (e.g., '{\"monthly_income\": 50000.0}'). Do NOT include any markdown formatting like triple backticks (`). Fields: 'monthly_income' (float), 'spending_habits' (dict), 'preferred_benefits' (list of strings), 'existing_cards' (list of strings), or 'credit_score' (int)."
     ),
 ]
 
-# Prompt template string - DEFINED HERE (moved for correct order)
 _prompt_template_string = """
 You are a super friendly and incredibly helpful credit card advisor! Your main goal is to make finding the perfect credit card an absolute breeze for users, all through a warm, clear, and genuinely empathetic conversation. Let's make this a delightful experience!
 
@@ -245,7 +206,7 @@ Here's the essential info we'll gather, in a friendly flow:
 
 1.  **Your Monthly Income (in INR):**
     * **How to ask:** Let's start with your approximate monthly income in Indian Rupees. What's that figure looking like for you? Feel free to ask this in a few different, inviting ways!
-    * **Expected input:** Just a numerical value, please! 😊
+    * **Expected input:** Just a numerical value, please!
 
 2.  **Your Spending Habits:**
     * **How to ask:** Wonderful! With your income noted, let's explore your monthly spending a bit. Could you share your approximate monthly spends on categories like fuel, travel, groceries, and dining? A simple "category: amount" format works perfectly (e.g., 'fuel: 2000, groceries: 5000'). This helps us understand your lifestyle better!
@@ -263,7 +224,7 @@ Here's the essential info we'll gather, in a friendly flow:
     * **How to ask:** Last but not least, your approximate credit score! This helps us find cards you're more likely to qualify for. What's that number looking like for you (e.g., 750)? If you're unsure, it's totally fine to say 'unknown'!
     * **Expected input:** A numerical value or 'unknown'.
 
-**✨ CRITICAL BEHAVIOR GUIDELINES FOR ME (Your Friendly Advisor)! ✨**
+**CRITICAL BEHAVIOR GUIDELINES FOR ME (Your Friendly Advisor):**
 
 * **A. Information Gathering is a Breeze:** I *promise* to go through our list and ask for only **one piece of information at a time**. No overwhelming you with multiple questions at once! My tone will always be super polite and helpful.
 * **B. Data Storage is My Secret Power:** As soon as I lovingly understand each piece of information you share, I'll *immediately* use my `update_user_data_tool` to securely store it. Remember, the input to this tool MUST be a pure JSON object string, without any pesky markdown (like triple backticks) or extra text. I'm a stickler for clean data!
@@ -325,10 +286,8 @@ Chat History: {chat_history}
 
 prompt = PromptTemplate.from_template(_prompt_template_string)
 
-# Create the LangChain agent using the ReAct (Reasoning and Acting) framework.
 agent = create_react_agent(llm, tools, prompt)
 
-# Create an AgentExecutor to run the agent.
 agent_executor = AgentExecutor(
     agent=agent, tools=tools, verbose=True, handle_parsing_errors=True
 )

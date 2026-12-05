@@ -1,4 +1,3 @@
-// static/js/main.js
 const chatWindow = document.getElementById('chat-window');
 const userInput = document.getElementById('user-input');
 const recommendationsSummary = document.getElementById('recommendations-summary');
@@ -15,7 +14,7 @@ function appendMessage(sender, message) {
     messageDiv.classList.add('message', sender);
     messageDiv.textContent = message;
     chatWindow.appendChild(messageDiv);
-    chatWindow.scrollTop = chatWindow.scrollHeight; // Auto-scroll to bottom
+    chatWindow.scrollTop = chatWindow.scrollHeight;
 }
 
 async function sendMessage() {
@@ -33,17 +32,18 @@ async function sendMessage() {
             },
             body: JSON.stringify({ message: message, session_id: sessionId }),
         });
+        if (!response.ok) {
+            throw new Error(`HTTP error! status: ${response.status}`);
+        }
         const data = await response.json();
         appendMessage('assistant', data.response);
 
         if (data.recommendations && data.recommendations.length > 0) {
             displayRecommendations(data.recommendations);
         } else {
-            recommendationsSummary.style.display = 'none'; // Hide if no recommendations
+            recommendationsSummary.style.display = 'none';
         }
-
     } catch (error) {
-        console.error('Error sending message:', error);
         appendMessage('assistant', 'Sorry, I am having trouble connecting. Please try again.');
     }
 }
@@ -68,10 +68,10 @@ function sanitizeHttpUrl(rawUrl, fallback = '') {
 }
 
 function displayRecommendations(cards) {
-    chatWindow.style.display = 'none'; // Hide chat
-    document.querySelector('.input-area').style.display = 'none'; // Hide input area
-    recommendationsSummary.style.display = 'block'; // Show summary
-    cardList.textContent = ''; // Clear previous recommendations
+    chatWindow.style.display = 'none';
+    document.querySelector('.input-area').style.display = 'none';
+    recommendationsSummary.style.display = 'block';
+    cardList.textContent = '';
 
     cards.forEach(card => {
         const cardItem = document.createElement('div');
@@ -111,6 +111,6 @@ function displayRecommendations(cards) {
 }
 
 function restartFlow() {
-    localStorage.removeItem('creditCardAdvisorSessionId'); // Clear session
-    window.location.reload(); // Reload the page to restart the conversation 
+    localStorage.removeItem('creditCardAdvisorSessionId');
+    window.location.reload();
 }
